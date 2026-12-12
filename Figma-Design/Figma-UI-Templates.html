@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VILLAGER - Figma Design Templates & UI/UX System</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #0f172a;
+      color: #f8fafc;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      padding: 24px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #334155;
+    }
+    h1 { color: #f59e0b; font-size: 32px; margin-bottom: 8px; }
+    p.sub { color: #94a3b8; font-size: 16px; }
+
+    nav.screen-selector {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    nav.screen-selector button {
+      background-color: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      padding: 10px 18px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: bold;
+      font-size: 14px;
+      transition: all 0.2s ease;
+    }
+    nav.screen-selector button.active, nav.screen-selector button:hover {
+      background-color: #7c3aed;
+      color: #ffffff;
+      border-color: #a78bfa;
+    }
+
+    .template-container {
+      max-width: 1060px;
+      margin: 0 auto;
+      background-color: #1a1625;
+      border: 3px solid #3b82f6;
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.8);
+    }
+
+    .screen-frame {
+      width: 1024px;
+      height: 768px;
+      margin: 0 auto;
+      position: relative;
+      background-color: #1e1b2e;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 2px solid #475569;
+      display: none;
+    }
+    .screen-frame.active { display: block; }
+
+    /* Page 01: Design System Showcase */
+    .ds-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+      padding: 30px;
+    }
+    .ds-card {
+      background-color: #111827;
+      border: 1px solid #374151;
+      padding: 16px;
+      border-radius: 8px;
+    }
+    .ds-card h3 { color: #f59e0b; margin-bottom: 12px; font-size: 18px; }
+    .color-swatch-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .swatch {
+      width: 60px; height: 60px; border-radius: 6px;
+      display: flex; align-items: flex-end; justify-content: center;
+      font-size: 10px; font-weight: bold; padding-bottom: 4px; color: #fff;
+      text-shadow: 0 1px 2px #000;
+    }
+
+    /* Page 02: Main Menu Preview */
+    .menu-screen {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      background: linear-gradient(180deg, #1a1625 0%, #2d1f3d 100%);
+    }
+    .menu-title { font-size: 64px; font-weight: bold; color: #ffcc00; text-shadow: 4px 4px #000; margin-bottom: 10px; }
+    .menu-btn {
+      width: 240px; padding: 14px; margin: 10px; text-align: center;
+      border-radius: 8px; font-weight: bold; font-size: 18px; cursor: pointer;
+    }
+    .btn-purple { background-color: #7c3aed; border: 2px solid #a78bfa; color: #fff; }
+    .btn-gray { background-color: #374151; border: 2px solid #6b7280; color: #e5e7eb; }
+
+    /* Page 03: Village Map HUD Overlay */
+    .village-mock {
+      width: 100%; height: 100%; position: relative;
+      background: radial-gradient(circle at center, #2e4a28 0%, #172814 100%);
+    }
+    .hud-stats {
+      position: absolute; top: 15px; left: 15px;
+      background: rgba(15, 23, 42, 0.9); border: 1px solid #475569;
+      padding: 10px 14px; border-radius: 8px; display: flex; gap: 12px; align-items: center;
+    }
+    .hud-bar { width: 100px; height: 14px; border-radius: 4px; overflow: hidden; position: relative; }
+    .bar-hp { background-color: #dc2626; }
+    .bar-mp { background-color: #2563eb; }
+
+    .quest-box {
+      position: absolute; top: 90px; left: 15px;
+      background: rgba(15, 23, 42, 0.9); border: 1px solid #f59e0b;
+      padding: 8px 12px; border-radius: 6px; font-size: 12px;
+    }
+
+    .minimap-box {
+      position: absolute; top: 15px; right: 15px;
+      width: 100px; height: 100px; background: rgba(15, 23, 42, 0.9);
+      border: 2px solid #64748b; border-radius: 8px; display: flex;
+      align-items: center; justify-content: center; font-size: 10px; color: #94a3b8;
+    }
+
+    .dpad {
+      position: absolute; bottom: 30px; left: 30px;
+      width: 90px; height: 90px; border-radius: 50%;
+      background: rgba(30, 41, 59, 0.7); border: 2px solid #64748b;
+      display: flex; align-items: center; justify-content: center; font-size: 20px;
+    }
+    .action-btn {
+      position: absolute; bottom: 30px; right: 30px;
+      width: 64px; height: 64px; border-radius: 50%;
+      background: #059669; border: 2px solid #34d399;
+      display: flex; align-items: center; justify-content: center; font-size: 24px;
+    }
+
+    /* Page 04 & 05: Dialogue & Investigation */
+    .dialogue-modal {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 600px; height: 360px; background: #1e1b2e; border: 3px solid #f59e0b;
+      border-radius: 12px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.9);
+    }
+    .dialogue-header { color: #f59e0b; font-size: 18px; font-weight: bold; text-align: center; margin-bottom: 15px; }
+    .dialogue-content { display: flex; gap: 20px; }
+    .avatar-card { width: 100px; height: 110px; background: #0f172a; border: 2px solid #64748b; border-radius: 8px; text-align: center; padding: 10px; }
+    .log-box { flex: 1; background: #0f172a; border: 1px solid #334155; padding: 12px; border-radius: 8px; font-size: 13px; }
+
+    .modal-actions { display: flex; justify-content: space-around; margin-top: 20px; }
+    .btn-accuse { background: #dc2626; border: 2px solid #f87171; color: #fff; padding: 10px 20px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+    .btn-evidence { background: #2563eb; border: 2px solid #60a5fa; color: #fff; padding: 10px 20px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>VILLAGER – Figma Design System & UI Templates</h1>
+    <p class="sub">High-Fidelity Visual Design Specs for the 2D RPG Mystery Game Jam</p>
+  </header>
+
+  <nav class="screen-selector">
+    <button class="active" onclick="showScreen('screen-01', this)">01. Design System</button>
+    <button onclick="showScreen('screen-02', this)">02. Main Menu</button>
+    <button onclick="showScreen('screen-03', this)">03. Village Map & HUD</button>
+    <button onclick="showScreen('screen-04', this)">04. RPG Dialogue Modal</button>
+    <button onclick="showScreen('screen-05', this)">05. Investigation Matrix</button>
+    <button onclick="showScreen('screen-06', this)">06. Results Screen</button>
+  </nav>
+
+  <div class="template-container">
+
+    <!-- PAGE 01: DESIGN SYSTEM -->
+    <div id="screen-01" class="screen-frame active">
+      <div class="ds-grid">
+        <div class="ds-card">
+          <h3>Color Tokens</h3>
+          <div class="color-swatch-row">
+            <div class="swatch" style="background:#1a1625;">#1a1625</div>
+            <div class="swatch" style="background:#7c3aed;">#7c3aed</div>
+            <div class="swatch" style="background:#059669;">#059669</div>
+            <div class="swatch" style="background:#dc2626;">#dc2626</div>
+            <div class="swatch" style="background:#f59e0b; color:#000;">#f59e0b</div>
+          </div>
+        </div>
+        <div class="ds-card">
+          <h3>Typography Scale</h3>
+          <p style="font-size:28px; font-weight:bold; color:#ffcc00;">Title 28px Bold</p>
+          <p style="font-size:18px; font-weight:bold; color:#f59e0b;">Header 18px Bold</p>
+          <p style="font-size:14px; color:#e2e8f0;">Body / Dialogue 14px Regular</p>
+        </div>
+        <div class="ds-card">
+          <h3>Button Variants</h3>
+          <div style="display:flex; gap:10px; margin-top:10px;">
+            <div class="btn-purple" style="padding:8px 14px; font-size:14px; border-radius:6px;">START GAME</div>
+            <div class="btn-accuse" style="padding:8px 14px; font-size:14px; border-radius:6px;">ACCUSE ⚖️</div>
+          </div>
+        </div>
+        <div class="ds-card">
+          <h3>Structure Assets Specs</h3>
+          <p style="font-size:13px; color:#94a3b8;">Cottages: 140x110px | Temple: 160x180px<br>Well: 70x70px | Banyan Tree: 140x150px</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 02: MAIN MENU -->
+    <div id="screen-02" class="screen-frame">
+      <div class="menu-screen">
+        <div class="menu-title">VILLAGER</div>
+        <p style="color:#d4c5f9; font-size:18px; margin-bottom:20px;">A Mystery of Corrupted Words & Logical Reasoning</p>
+        <div class="btn-purple menu-btn">START GAME</div>
+        <div class="btn-gray menu-btn">HOW TO PLAY</div>
+      </div>
+    </div>
+
+    <!-- PAGE 03: VILLAGE MAP & HUD -->
+    <div id="screen-03" class="screen-frame">
+      <div class="village-mock">
+        <div class="hud-stats">
+          <div style="width:36px; height:36px; background:#3b82f6; border-radius:4px; display:flex; align-items:center; justify-content:center; font-size:18px;">🕵️</div>
+          <div>
+            <div style="font-size:11px; color:#94a3b8; font-weight:bold;">Lv. 1 Investigator</div>
+            <div class="hud-bar bar-hp"><div style="font-size:9px; text-align:center; line-height:14px; font-weight:bold;">❤️ 100/100</div></div>
+            <div class="hud-bar bar-mp" style="margin-top:2px;"><div style="font-size:9px; text-align:center; line-height:14px; font-weight:bold;">⚡ 50/50</div></div>
+          </div>
+        </div>
+
+        <div class="quest-box">
+          <div style="color:#f59e0b; font-weight:bold;">⚠️ Main Quest</div>
+          <div style="color:#e2e8f0;">Talk to villagers & find the villain ></div>
+        </div>
+
+        <div class="minimap-box">
+          MAP OVERLAY
+        </div>
+
+        <div class="dpad">🎮</div>
+        <div class="action-btn">🗣️</div>
+      </div>
+    </div>
+
+    <!-- PAGE 04: RPG DIALOGUE MODAL -->
+    <div id="screen-04" class="screen-frame" style="background:#111827;">
+      <div class="dialogue-modal">
+        <div class="dialogue-header">INVESTIGATING VILLAGER: V03 - Baker</div>
+        <div class="dialogue-content">
+          <div class="avatar-card">
+            <div style="font-size:36px;">🧑‍🍳</div>
+            <div style="font-size:11px; color:#a78bfa; margin-top:8px; font-weight:bold;">Exaggerator</div>
+          </div>
+          <div class="log-box">
+            <div style="color:#a6e3a1; margin-bottom:6px;">📥 Received Message:</div>
+            <div style="font-style:italic; margin-bottom:12px;">"I love my village."</div>
+            <div style="color:#f38ba8; margin-bottom:6px;">📤 Forwarded Message:</div>
+            <div style="font-style:italic;">"I hate my village."</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <div class="btn-accuse">ACCUSE VILLAIN ⚖️</div>
+          <div class="btn-evidence">ALL EVIDENCE 📜</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 05: INVESTIGATION MATRIX -->
+    <div id="screen-05" class="screen-frame" style="background:#181825; padding:30px;">
+      <h2 style="color:#f9e2af; margin-bottom:10px;">EVIDENCE LOGS MATRIX</h2>
+      <div style="background:#1e1e2e; border:1px solid #45475a; padding:15px; border-radius:8px;">
+        <div style="padding:10px; background:#11111b; border-bottom:1px solid #313244; margin-bottom:8px;">
+          <strong style="color:#cba6f7;">Step 1:</strong> Elder ➔ Merchant | Sent: "I love my village."
+        </div>
+        <div style="padding:10px; background:#11111b; border-bottom:1px solid #313244; margin-bottom:8px;">
+          <strong style="color:#cba6f7;">Step 2:</strong> Merchant ➔ Baker | Sent: "I love my village."
+        </div>
+        <div style="padding:10px; background:#2d1f3d; border:1px solid #dc2626; border-radius:6px;">
+          <strong style="color:#f38ba8;">Step 3 (Corrupted!):</strong> Baker ➔ Herder | Sent: "I hate my village."
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 06: RESULTS SCREEN -->
+    <div id="screen-06" class="screen-frame">
+      <div class="menu-screen" style="background: linear-gradient(180deg, #064e3b 0%, #022c22 100%);">
+        <h1 style="color:#34d399; font-size:42px; margin-bottom:10px;">INVESTIGATION SUCCESSFUL!</h1>
+        <p style="color:#e5e7eb; margin-bottom:20px;">You unmasked the true Villain!</p>
+        <div style="background:#111827; border:2px solid #10b981; padding:20px; border-radius:12px; text-align:center; width:360px; margin-bottom:20px;">
+          <div style="font-size:48px;">😈</div>
+          <div style="font-size:20px; font-weight:bold; color:#fff;">V03: Baker</div>
+          <div style="color:#9ca3af; font-style:italic;">"Heh heh... passing the word along!"</div>
+        </div>
+        <div class="btn-purple menu-btn" style="background:#10b981; border-color:#6ee7b7;">NEXT LEVEL ➔</div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    function showScreen(screenId, btnElement) {
+      document.querySelectorAll('.screen-frame').forEach(frame => frame.classList.remove('active'));
+      document.querySelectorAll('.screen-selector button').forEach(btn => btn.classList.remove('active'));
+      document.getElementById(screenId).classList.add('active');
+      btnElement.classList.add('active');
+    }
+  </script>
+</body>
+</html>
