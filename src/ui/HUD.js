@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { GameHistoryManager } from '../gameLogic/gameHistory.js';
+import { SoundFX } from '../utils/audioSystem.js';
 
 export class HUD extends Phaser.GameObjects.Container {
   constructor(scene, levelNumber) {
@@ -31,26 +32,26 @@ export class HUD extends Phaser.GameObjects.Container {
       color: '#94a3b8'
     });
 
-    // Health Bar (Red - 110x18 px)
+    // Attempts Bar (Red - 110x18 px)
     const hpBg = scene.add.rectangle(82, 42, 110, 18, 0x450a0a, 0.9)
       .setOrigin(0, 0.5)
       .setStrokeStyle(1, 0xef4444);
-    const hpFill = scene.add.rectangle(83, 42, 108, 14, 0xdc2626, 1)
+    this.attemptsFill = scene.add.rectangle(83, 42, 108, 14, 0xdc2626, 1)
       .setOrigin(0, 0.5);
-    const hpText = scene.add.text(137, 42, '❤️ 100 / 100', {
+    this.attemptsText = scene.add.text(137, 42, '❤️❤️❤️ 3 / 3', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '10px',
       fontWeight: 'bold',
       color: '#ffffff'
     }).setOrigin(0.5);
 
-    // Energy Bar (Blue - 110x18 px)
+    // Score Bar (Blue - 110x18 px)
     const mpBg = scene.add.rectangle(82, 64, 110, 18, 0x172554, 0.9)
       .setOrigin(0, 0.5)
       .setStrokeStyle(1, 0x3b82f6);
     const mpFill = scene.add.rectangle(83, 64, 108, 14, 0x2563eb, 1)
       .setOrigin(0, 0.5);
-    const mpText = scene.add.text(137, 64, '⚡ 50 / 50', {
+    this.scoreText = scene.add.text(137, 64, '🏆 0 pts', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '10px',
       fontWeight: 'bold',
@@ -97,8 +98,15 @@ export class HUD extends Phaser.GameObjects.Container {
     this.playerMapMarker = scene.add.triangle(mapX, mapY, 0, 7, 4, -4, -4, -4, 0xfacc15);
 
     const pauseBtn = scene.add.rectangle(width - 25, 25, 28, 28, 0x334155, 1)
-      .setInteractive({ useHandCursor: true });
-    scene.add.text(width - 25, 25, '⏸', { fontSize: '14px', color: '#ffffff' }).setOrigin(0.5);
+      .setInteractive({ useHandCursor: true })
+      .setStrokeStyle(1, 0x64748b);
+    const pauseText = scene.add.text(width - 25, 25, '⏸', { fontSize: '14px', color: '#ffffff' }).setOrigin(0.5);
+    pauseBtn.on('pointerdown', () => {
+      if (scene.showPauseModal) {
+        SoundFX.playClick();
+        scene.showPauseModal();
+      }
+    });
 
     // 4. Bottom-Left D-Pad Touch Controller (90px)
     const padX = 75;
@@ -156,6 +164,7 @@ export class HUD extends Phaser.GameObjects.Container {
     }).setOrigin(0.5);
 
     this.actionBtn.on('pointerdown', () => {
+      if (scene.isModalOpen || scene.activeDialogueContainer) return;
       if (scene.nearbyVillager) {
         scene.openDialogueWindow(scene.nearbyVillager);
       }
@@ -184,11 +193,18 @@ export class HUD extends Phaser.GameObjects.Container {
     });
 
     this.add([
-      portraitBg, portraitIcon, nameLabel, lvText, hpBg, hpFill, hpText, mpBg, mpFill, mpText,
+      portraitBg, portraitIcon, nameLabel, lvText, hpBg, this.attemptsFill, this.attemptsText, mpBg, mpFill, this.scoreText,
       questBg, questTitle, questDesc, minimapBg, minimapTitle, ...mapDots,
-      this.playerMapMarker, pauseBtn, padOuter, padCenter, arrowUp, arrowDown, arrowLeft, arrowRight,
+      this.playerMapMarker, pauseBtn, pauseText, padOuter, padCenter, arrowUp, arrowDown, arrowLeft, arrowRight,
       this.actionBtn, actionIcon, actionLabel, sprintBtn, sprintIcon
     ]);
+  }
+
+  updateStats(score, attempts) {
+    const clampedAttempts = Math.max(0, Math.min(3, attempts));
+    this.attemptsFill.width = (108 * clampedAttempts) / 3;
+    this.attemptsText.setText(`${'❤️'.repeat(clampedAttempts)}${'🖤'.repeat(3 - clampedAttempts)} ${clampedAttempts} / 3`);
+    this.scoreText.setText(`🏆 ${score} pts`);
   }
 
   updatePlayerMarker(playerX, playerY, width, height) {

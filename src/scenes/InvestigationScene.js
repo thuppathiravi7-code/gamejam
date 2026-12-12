@@ -1,5 +1,9 @@
 import Phaser from 'phaser';
+import { preloadGameAssets, buildMaskedPortraitTextures, getPortraitKey } from '../utils/assetLoader.js';
+import { createDuskBackdrop, drawRoundedPanel, createPolishedButton, getResponsiveMetrics, bindResponsiveResize, setupHiDpiCamera, getViewportSize } from '../utils/uiHelpers.js';
 import { SoundFX } from '../utils/audioSystem.js';
+import { DUSK_COLORS, DUSK_CSS, DUSK_FONTS } from '../utils/theme.js';
+import { DuskHeader } from '../ui/DuskHeader.js';
 
 export class InvestigationScene extends Phaser.Scene {
   constructor() {
@@ -7,301 +11,458 @@ export class InvestigationScene extends Phaser.Scene {
   }
 
   init(data) {
+    this.roundState = data;
     this.levelNumber = data.levelNumber;
     this.villagers = data.villagers;
     this.network = data.network;
     this.simulationResult = data.simulationResult;
     this.secretVillain = data.secretVillain;
     this.scoreManager = data.scoreManager;
+    this.clearedIds = data.clearedIds || new Set();
+    this.isResize = Boolean(data.isResize);
     this.selectedVillagerId = null;
+    this.logPage = 0;
+    this.villagerPage = 0;
+    this.logCardsGroup = [];
+    this.villagerButtonsGroup = [];
+  }
+
+  preload() {
+    preloadGameAssets(this);
   }
 
   create() {
-    const { width, height } = this.scale;
+    const { width, height } = setupHiDpiCamera(this);
 
-    // Background
-    const graphics = this.add.graphics();
-    graphics.fillGradientStyle(0x181825, 0x181825, 0x1e1e2e, 0x1e1e2e, 1);
-    graphics.fillRect(0, 0, width, height);
+    buildMaskedPortraitTextures(this);
+    createDuskBackdrop(this, 0.74);
+    if (!this.isResize) {
+      this.cameras.main.fadeIn(200, 18, 22, 19);
+    }
 
-    // Header Panel
-    this.renderHeader(width);
+    this.header = new DuskHeader(this, 'investigation', this.roundState);
 
-    // Left Panel: Transmission Logs & Evidence
-    this.renderTransmissionLogs(width, height);
+    const { pad, headerBottom } = getResponsiveMetrics(width, height);
+    const stripH = 44;
+    const stripY = headerBottom + 6 + stripH / 2;
+    this.renderComparisonStrip(width, pad, stripY, stripH);
 
-    // Right Panel: Villager Inspector & Accusation UI
-    this.renderAccusationPanel(width, height);
+    const contentTop = stripY + stripH / 2 + 12;
+    const contentH = Math.max(360, height - pad - contentTop);
+
+    let logsRect;
+    let accuseRect;
+    if (width >= 900) {
+      const gap = 16;
+      const accuseW = Math.round(Phaser.Math.Clamp(width * 0.36, 380, 520));
+      const logsW = width - pad * 2 - accuseW - gap;
+      logsRect = { x: pad, y: contentTop, w: logsW, h: contentH };
+      accuseRect = { x: pad + logsW + gap, y: contentTop, w: accuseW, h: contentH };
+    } else {
+      const gap = 12;
+      const logsH = Math.round((contentH - gap) * 0.50);
+      const accH = contentH - gap - logsH;
+      logsRect = { x: pad, y: contentTop, w: width - pad * 2, h: logsH };
+      accuseRect = { x: pad, y: contentTop + logsH + gap, w: width - pad * 2, h: accH };
+    }
+
+    this.renderTransmissionLogs(logsRect);
+    this.renderAccusationPanel(accuseRect);
+
+    bindResponsiveResize(this, () => this.roundState);
   }
 
-  renderHeader(width) {
-    const header = this.add.container(0, 0);
+  renderComparisonStrip(width, pad, sy, stripH) {
+    const stripW = width - pad * 2;
+    drawRoundedPanel(this, pad, sy - stripH / 2, stripW, stripH, {
+      radius: 12,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.94,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 1,
+      depth: 10
+    });
 
-    const bg = this.add.rectangle(width / 2, 45, width, 90, 0x11111b, 0.95)
-      .setStrokeStyle(1, 0x313244);
+    const orig = this.simulationResult ? this.simulationResult.originalMessage : 'N/A';
+    const logs = (this.simulationResult && this.simulationResult.transmissionLogs) || [];
+    const finalLog = logs[logs.length - 1];
+    const finalMsgStr = finalLog ? finalLog.forwardedText : orig;
+    const halfW = Math.floor(stripW / 2 - 28);
 
-    const title = this.add.text(25, 18, `INVESTIGATION MODE - LEVEL ${this.levelNumber}`, {
-      fontFamily: 'Segoe UI, sans-serif',
+    this.add.text(pad + 18, sy, `ORIGINAL: "${orig}"`, {
+      fontFamily: DUSK_FONTS.mono,
+      fontSize: '12px',
+      color: DUSK_CSS.sageMint,
+      wordWrap: { width: halfW }
+    }).setOrigin(0, 0.5).setDepth(12);
+
+    this.add.text(width - pad - 18, sy, `FINAL: "${finalMsgStr}"`, {
+      fontFamily: DUSK_FONTS.mono,
+      fontSize: '12px',
+      color: DUSK_CSS.crimsonWash,
+      align: 'right',
+      wordWrap: { width: halfW }
+    }).setOrigin(1, 0.5).setDepth(12);
+  }
+
+  renderTransmissionLogs(rect) {
+    const { x: panelX, y: panelY, w: panelW, h: panelH } = rect;
+
+    drawRoundedPanel(this, panelX, panelY, panelW, panelH, {
+      radius: 16,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.94,
+      strokeColor: DUSK_COLORS.outline,
+      depth: 10
+    });
+
+    this.add.text(panelX + 20, panelY + 16, 'Transmission Evidence History', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: panelW < 540 ? '17px' : '20px',
+      fontWeight: 'bold',
+      color: DUSK_CSS.primaryLight
+    }).setDepth(12);
+
+    if (panelW >= 480) {
+      this.add.text(panelX + panelW - 20, panelY + 20, 'Compare In vs Out at every hop', {
+        fontFamily: DUSK_FONTS.body,
+        fontSize: '11.5px',
+        color: DUSK_CSS.muted
+      }).setOrigin(1, 0).setDepth(12);
+    }
+
+    const logs = (this.simulationResult && this.simulationResult.transmissionLogs) || [];
+    const rowStep = 86;
+    const pageSize = Math.max(2, Math.floor((panelH - 110) / rowStep));
+    const totalPages = Math.max(1, Math.ceil(logs.length / pageSize));
+
+    this.logPageLabel = this.add.text(panelX + panelW / 2, panelY + panelH - 26, '', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '12.5px',
+      fontWeight: 'bold',
+      color: DUSK_CSS.onPrimaryContainer
+    }).setOrigin(0.5).setDepth(12);
+
+    const prevBtn = createPolishedButton(
+      this, panelX + panelW / 2 - 125, panelY + panelH - 26, 92, 28,
+      '◀ PREV', 'secondary',
+      () => {
+        if (this.logPage > 0) {
+          this.logPage--;
+          renderLogPage();
+        }
+      }
+    );
+
+    const nextBtn = createPolishedButton(
+      this, panelX + panelW / 2 + 125, panelY + panelH - 26, 92, 28,
+      'NEXT ▶', 'secondary',
+      () => {
+        if (this.logPage < totalPages - 1) {
+          this.logPage++;
+          renderLogPage();
+        }
+      }
+    );
+
+    const renderLogPage = () => {
+      this.logCardsGroup.forEach(el => el.destroy());
+      this.logCardsGroup = [];
+
+      const startIdx = this.logPage * pageSize;
+      const slice = logs.slice(startIdx, startIdx + pageSize);
+      let startY = panelY + 52;
+
+      slice.forEach((log) => {
+        const cardBg = drawRoundedPanel(this, panelX + 16, startY, panelW - 32, 76, {
+          radius: 10,
+          fillColor: DUSK_COLORS.surfaceDark,
+          fillAlpha: 0.95,
+          strokeColor: DUSK_COLORS.outline,
+          strokeWidth: 1,
+          shadow: false,
+          depth: 12
+        });
+
+        const stepText = this.add.text(panelX + 28, startY + 10, `Step ${log.step}`, {
+          fontFamily: DUSK_FONTS.body,
+          fontSize: '12px',
+          fontWeight: 'bold',
+          color: DUSK_CSS.primaryLight
+        }).setDepth(13);
+
+        const pathText = this.add.text(panelX + 102, startY + 10, `${log.senderName} (${log.senderId}) ➔ ${log.receiverName} (${log.receiverId})`, {
+          fontFamily: DUSK_FONTS.body,
+          fontSize: '12.5px',
+          fontWeight: 'bold',
+          color: DUSK_CSS.sageMint
+        }).setDepth(13);
+
+        const inText = this.add.text(panelX + 28, startY + 32, `In:  "${log.sentText}"`, {
+          fontFamily: DUSK_FONTS.mono,
+          fontSize: '11.5px',
+          color: DUSK_CSS.onPrimaryContainer,
+          wordWrap: { width: panelW - 60 }
+        }).setDepth(13);
+
+        const outText = this.add.text(panelX + 28, startY + 52, `Out: "${log.forwardedText}"`, {
+          fontFamily: DUSK_FONTS.mono,
+          fontSize: '11.5px',
+          color: DUSK_CSS.onPrimary,
+          wordWrap: { width: panelW - 60 }
+        }).setDepth(13);
+
+        this.logCardsGroup.push(cardBg, stepText, pathText, inText, outText);
+        startY += rowStep;
+      });
+
+      this.logPageLabel.setText(`Page ${this.logPage + 1} / ${totalPages} (${logs.length} steps)`);
+      prevBtn.setDisabled(this.logPage === 0);
+      nextBtn.setDisabled(this.logPage >= totalPages - 1);
+    };
+
+    renderLogPage();
+  }
+
+  renderAccusationPanel(rect) {
+    const { x: panelX, y: panelY, w: panelW, h: panelH } = rect;
+
+    drawRoundedPanel(this, panelX, panelY, panelW, panelH, {
+      radius: 16,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.94,
+      strokeColor: DUSK_COLORS.outline,
+      depth: 10
+    });
+
+    this.add.text(panelX + panelW / 2, panelY + 24, 'Accuse the Culprit', {
+      fontFamily: DUSK_FONTS.display,
       fontSize: '20px',
       fontWeight: 'bold',
-      color: '#f9e2af'
-    });
+      color: DUSK_CSS.primaryLight
+    }).setOrigin(0.5).setDepth(12);
 
-    const origMsg = this.add.text(25, 48, `ORIGINAL: "${this.simulationResult.originalMessage}"`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '13px',
-      color: '#a6e3a1',
-      fontWeight: 'bold'
-    });
+    this.add.text(panelX + panelW / 2, panelY + 48, 'Select the villager who altered the sentence:', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '11.5px',
+      color: DUSK_CSS.muted,
+      align: 'center'
+    }).setOrigin(0.5).setDepth(12);
 
-    const finalLog = this.simulationResult.transmissionLogs[this.simulationResult.transmissionLogs.length - 1];
-    const finalMsgStr = finalLog ? finalLog.forwardedText : 'N/A';
+    const rowH = 58;
+    const rowsFit = Math.max(2, Math.floor((panelH - 190) / rowH));
+    const pageSize = rowsFit * 2;
+    const totalPages = Math.max(1, Math.ceil(this.villagers.length / pageSize));
 
-    const finalMsg = this.add.text(width / 2, 48, `FINAL RECEIVED: "${finalMsgStr}"`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '13px',
-      color: '#f38ba8',
-      fontWeight: 'bold'
-    });
+    const pagerY = panelY + panelH - 96;
+    const vPrevBtn = createPolishedButton(
+      this, panelX + panelW / 2 - 108, pagerY, 88, 26,
+      '◀ PREV', 'secondary',
+      () => {
+        if (this.villagerPage > 0) {
+          this.villagerPage--;
+          renderVillagerPage();
+        }
+      }
+    );
 
-    const attempts = this.add.text(width - 25, 25, `Attempts: ${'❤️'.repeat(this.scoreManager.attemptsRemaining)}`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      color: '#f38ba8'
-    }).setOrigin(1, 0);
-
-    header.add([bg, title, origMsg, finalMsg, attempts]);
-  }
-
-  renderTransmissionLogs(width, height) {
-    const panelX = 25;
-    const panelY = 105;
-    const panelW = 600;
-    const panelH = 635;
-
-    const bg = this.add.rectangle(panelX + panelW / 2, panelY + panelH / 2, panelW, panelH, 0x1e1e2e, 0.9)
-      .setStrokeStyle(2, 0x45475a);
-
-    const title = this.add.text(panelX + 15, panelY + 15, 'TRANSMISSION EVIDENCE HISTORY', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      fontWeight: 'bold',
-      color: '#89b4fa'
-    });
-
-    // Log list scroll/container
-    const logs = this.simulationResult.transmissionLogs;
-    let startY = panelY + 50;
-
-    logs.forEach((log, idx) => {
-      if (idx >= 7) return; // Display fit up to 7 rows comfortably
-
-      const isCorrupted = log.isCorruptedAtThisStep;
-      const cardBgColor = isCorrupted ? 0x2d1f3d : 0x11111b;
-      const cardStrokeColor = isCorrupted ? 0xdc2626 : 0x313244;
-      const cardStrokeWidth = isCorrupted ? 2 : 1;
-
-      const cardBg = this.add.rectangle(panelX + panelW / 2, startY + 35, panelW - 30, 64, cardBgColor, 0.95)
-        .setStrokeStyle(cardStrokeWidth, cardStrokeColor);
-
-      const stepText = this.add.text(panelX + 25, startY + 12, `Step ${log.step}${isCorrupted ? ' (Corrupted!)' : ''}`, {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '12px',
-        fontWeight: 'bold',
-        color: isCorrupted ? '#f38ba8' : '#cba6f7'
-      });
-
-      const pathText = this.add.text(panelX + 160, startY + 12, `${log.senderName} (${log.senderId}) ➔ ${log.receiverName} (${log.receiverId})`, {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '13px',
-        fontWeight: 'bold',
-        color: '#89b4fa'
-      });
-
-      const sentText = this.add.text(panelX + 25, startY + 36, `Forwarded: "${log.forwardedText}"`, {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '12px',
-        color: isCorrupted ? '#f38ba8' : '#cdd6f4',
-        fontStyle: isCorrupted ? 'bold' : 'normal'
-      });
-
-      startY += 74;
-    });
-
-    if (logs.length > 7) {
-      this.add.text(panelX + panelW / 2, panelY + panelH - 25, `+ ${logs.length - 7} more steps in history...`, {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '12px',
-        color: '#a6adc8'
-      }).setOrigin(0.5);
-    }
-  }
-
-  renderAccusationPanel(width, height) {
-    const panelX = 645;
-    const panelY = 105;
-    const panelW = 355;
-    const panelH = 635;
-
-    const bg = this.add.rectangle(panelX + panelW / 2, panelY + panelH / 2, panelW, panelH, 0x1e1e2e, 0.9)
-      .setStrokeStyle(2, 0xf38ba8);
-
-    const title = this.add.text(panelX + panelW / 2, panelY + 25, 'ACCUSE THE CULPRIT', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      fontWeight: 'bold',
-      color: '#f38ba8'
-    }).setOrigin(0.5);
-
-    this.add.text(panelX + panelW / 2, panelY + 50, 'Select the villager responsible for altering the sentence:', {
-      fontFamily: 'Segoe UI, sans-serif',
+    const vPageLabel = this.add.text(panelX + panelW / 2, pagerY, '', {
+      fontFamily: DUSK_FONTS.body,
       fontSize: '12px',
-      color: '#a6adc8',
-      align: 'center',
-      wordWrap: { width: panelW - 40 }
-    }).setOrigin(0.5);
+      fontWeight: 'bold',
+      color: DUSK_CSS.onPrimaryContainer
+    }).setOrigin(0.5).setDepth(12);
 
-    // Villager Selection Buttons
-    let startY = panelY + 80;
-    const buttonList = [];
+    const vNextBtn = createPolishedButton(
+      this, panelX + panelW / 2 + 108, pagerY, 88, 26,
+      'NEXT ▶', 'secondary',
+      () => {
+        if (this.villagerPage < totalPages - 1) {
+          this.villagerPage++;
+          renderVillagerPage();
+        }
+      }
+    );
 
-    this.villagers.slice(0, 8).forEach(v => {
-      const btnBg = this.add.rectangle(panelX + panelW / 2, startY + 18, panelW - 40, 34, 0x313244, 1)
-        .setInteractive({ useHandCursor: true })
-        .setStrokeStyle(1, 0x45475a);
+    if (totalPages === 1) {
+      vPrevBtn.container.setVisible(false);
+      vNextBtn.container.setVisible(false);
+    }
 
-      const label = this.add.text(panelX + 30, startY + 18, `${v.trait.icon} ${v.id}: ${v.name} (${v.trait.name})`, {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '13px',
-        color: '#cdd6f4'
-      }).setOrigin(0, 0.5);
+    const renderVillagerPage = () => {
+      this.villagerButtonsGroup.forEach(el => el.destroy());
+      this.villagerButtonsGroup = [];
 
-      btnBg.on('pointerdown', () => {
-        SoundFX.playClick();
-        buttonList.forEach(b => {
-          b.bg.setFillStyle(0x313244);
-          b.bg.setStrokeStyle(1, 0x45475a);
+      const startIdx = this.villagerPage * pageSize;
+      const slice = this.villagers.slice(startIdx, startIdx + pageSize);
+      const colW = (panelW - 44) / 2;
+      const buttonRecords = [];
+
+      const drawCard = (gfx, cx, cy, selected, cleared) => {
+        gfx.clear();
+        gfx.fillStyle(selected ? DUSK_COLORS.primaryContainer : DUSK_COLORS.surfaceDark, cleared ? 0.52 : 0.96);
+        gfx.fillRoundedRect(cx - colW / 2, cy - 25, colW, 50, 10);
+        gfx.lineStyle(selected ? 2 : 1, selected ? DUSK_COLORS.primaryLight : DUSK_COLORS.outline, 1);
+        gfx.strokeRoundedRect(cx - colW / 2, cy - 25, colW, 50, 10);
+      };
+
+      slice.forEach((v, idx) => {
+        const globalIdx = startIdx + idx;
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const bx = panelX + 18 + col * (colW + 8) + colW / 2;
+        const by = panelY + 90 + row * rowH;
+        const isSelected = (this.selectedVillagerId === v.id);
+        const isCleared = this.clearedIds.has(v.id);
+
+        const cardGfx = this.add.graphics().setDepth(12);
+        drawCard(cardGfx, bx, by, isSelected, isCleared);
+
+        const hit = this.add.rectangle(bx, by, colW, 50, 0x000000, 0)
+          .setInteractive({ useHandCursor: true }).setDepth(14);
+
+        const pKey = getPortraitKey(this, globalIdx, 'circle');
+        const avatar = this.add.image(bx - colW / 2 + 21, by, pKey).setDepth(13);
+        avatar.setDisplaySize(30, 30);
+
+        const line1 = this.add.text(bx - colW / 2 + 42, by - 9, `${v.id}: ${v.name}`, {
+          fontFamily: DUSK_FONTS.body,
+          fontSize: '12px',
+          fontWeight: 'bold',
+          color: isCleared ? DUSK_CSS.muted : DUSK_CSS.onPrimary
+        }).setOrigin(0, 0.5).setDepth(13);
+
+        const line2 = this.add.text(bx - colW / 2 + 42, by + 9, isCleared ? '✓ Cleared' : `${v.trait.icon} ${v.trait.name}`, {
+          fontFamily: DUSK_FONTS.body,
+          fontSize: '10.5px',
+          color: isCleared ? DUSK_CSS.sageMint : DUSK_CSS.primaryLight
+        }).setOrigin(0, 0.5).setDepth(13);
+
+        hit.on('pointerdown', () => {
+          if (isCleared) return;
+          SoundFX.playClick();
+          buttonRecords.forEach(b => drawCard(b.gfx, b.bx, b.by, false, this.clearedIds.has(b.v.id)));
+          drawCard(cardGfx, bx, by, true, false);
+          this.selectedVillagerId = v.id;
+          this.accuseBtn.setDisabled(false);
         });
-        btnBg.setFillStyle(0x585b70);
-        btnBg.setStrokeStyle(2, 0xf9e2af);
-        this.selectedVillagerId = v.id;
-        this.accuseBtn.setAlpha(1);
+
+        buttonRecords.push({ gfx: cardGfx, bx, by, v });
+        this.villagerButtonsGroup.push(cardGfx, hit, avatar, line1, line2);
       });
 
-      buttonList.push({ bg: btnBg, v });
-      startY += 40;
-    });
+      vPageLabel.setText(totalPages > 1 ? `Page ${this.villagerPage + 1} / ${totalPages}` : `${this.villagers.length} Villagers`);
+      vPrevBtn.setDisabled(this.villagerPage === 0);
+      vNextBtn.setDisabled(this.villagerPage >= totalPages - 1);
+    };
 
-    // Hint Button
-    const hintBtn = this.add.rectangle(panelX + 90, panelY + panelH - 80, 120, 42, 0xfab387, 1)
-      .setInteractive({ useHandCursor: true });
+    renderVillagerPage();
 
-    const hintText = this.add.text(panelX + 90, panelY + panelH - 80, '💡 HINT', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '14px',
-      fontWeight: 'bold',
-      color: '#11111b'
-    }).setOrigin(0.5);
+    const btnY = panelY + panelH - 44;
+    const hintW = Math.round((panelW - 44) * 0.44);
+    const accW = Math.round((panelW - 44) * 0.52);
 
-    hintBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      this.scoreManager.useHint();
-      const firstCorruptedLog = this.simulationResult.transmissionLogs.find(l => l.isCorruptedAtThisStep);
-      const hintMsg = firstCorruptedLog
-        ? `Hint: The corruption originated at Step ${firstCorruptedLog.step}!`
-        : `Hint: Examine the early senders closely!`;
+    createPolishedButton(
+      this, panelX + 18 + hintW / 2, btnY, hintW, 44,
+      '💡 HINT (-50)', 'secondary',
+      () => {
+        this.scoreManager.useHint();
+        this.header.updateStats();
+        const firstCorruptedLog = this.simulationResult.transmissionLogs.find(l => l.isCorruptedAtThisStep);
+        const hintMsg = firstCorruptedLog
+          ? `Hint: The sentence was altered at Step ${firstCorruptedLog.step} (when forwarded to ${firstCorruptedLog.receiverId})!`
+          : `Hint: Examine the early senders closely!`;
 
-      this.showFeedbackModal("INVESTIGATION HINT", hintMsg, 0xfab387);
-    });
+        this.showFeedbackModal('INVESTIGATION HINT', hintMsg, DUSK_COLORS.primaryLight);
+      }
+    );
 
-    // Accuse Button
-    this.accuseBtn = this.add.rectangle(panelX + panelW - 100, panelY + panelH - 80, 150, 42, 0xf38ba8, 1)
-      .setInteractive({ useHandCursor: true })
-      .setAlpha(0.6);
+    this.accuseBtn = createPolishedButton(
+      this, panelX + panelW - 18 - accW / 2, btnY, accW, 44,
+      'ACCUSE ⚖️', 'primary',
+      () => {
+        if (!this.selectedVillagerId) return;
 
-    const accuseText = this.add.text(panelX + panelW - 100, panelY + panelH - 80, 'ACCUSE ⚖️', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      fontWeight: 'bold',
-      color: '#11111b'
-    }).setOrigin(0.5);
+        const isCorrect = (this.selectedVillagerId === this.secretVillain.id);
+        const attemptResult = this.scoreManager.registerAttempt(isCorrect, this.levelNumber - 1);
+        this.header.updateStats();
 
-    this.accuseBtn.on('pointerdown', () => {
-      if (!this.selectedVillagerId) return;
-
-      const isCorrect = (this.selectedVillagerId === this.secretVillain.id);
-      const attemptResult = this.scoreManager.registerAttempt(isCorrect, this.levelNumber - 1);
-
-      if (isCorrect) {
-        this.scene.start('ResultScene', {
-          success: true,
-          levelNumber: this.levelNumber,
-          secretVillain: this.secretVillain,
-          accusedId: this.selectedVillagerId,
-          scoreGained: attemptResult.scoreGained,
-          totalScore: this.scoreManager.totalScore
-        });
-      } else {
-        SoundFX.playError();
-        if (attemptResult.gameOver) {
+        if (isCorrect) {
           this.scene.start('ResultScene', {
-            success: false,
+            success: true,
             levelNumber: this.levelNumber,
             secretVillain: this.secretVillain,
             accusedId: this.selectedVillagerId,
-            scoreGained: 0,
-            totalScore: this.scoreManager.totalScore
+            scoreGained: attemptResult.scoreGained,
+            totalScore: this.scoreManager.totalScore,
+            attemptsRemaining: this.scoreManager.attemptsRemaining
           });
         } else {
-          this.showFeedbackModal(
-            "INCORRECT ACCUSATION",
-            `Villager ${this.selectedVillagerId} was NOT the true culprit!\nAttempts remaining: ${'❤️'.repeat(this.scoreManager.attemptsRemaining)}`,
-            0xf38ba8
-          );
+          SoundFX.playError();
+          this.clearedIds.add(this.selectedVillagerId);
+          this.selectedVillagerId = null;
+          this.accuseBtn.setDisabled(true);
+          renderVillagerPage();
+
+          if (attemptResult.gameOver) {
+            this.scene.start('ResultScene', {
+              success: false,
+              levelNumber: this.levelNumber,
+              secretVillain: this.secretVillain,
+              accusedId: this.selectedVillagerId,
+              scoreGained: 0,
+              totalScore: this.scoreManager.totalScore,
+              attemptsRemaining: 0
+            });
+          } else {
+            this.showFeedbackModal(
+              'INCORRECT ACCUSATION',
+              `That villager was NOT the true culprit! (-${attemptResult.penalty} pts)\nAttempts remaining: ${'❤️'.repeat(this.scoreManager.attemptsRemaining)}`,
+              DUSK_COLORS.tertiary
+            );
+          }
         }
       }
-    });
+    );
+    this.accuseBtn.setDisabled(!this.selectedVillagerId);
   }
 
-  showFeedbackModal(titleStr, bodyStr, headerColor = 0x89b4fa) {
-    const { width, height } = this.scale;
-    const overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.75).setDepth(10000);
+  showFeedbackModal(titleStr, bodyStr, headerColor = DUSK_COLORS.primaryLight) {
+    const { width, height } = getViewportSize(this);
+    const modalW = Math.min(480, width - 32);
 
-    const bg = this.add.rectangle(width / 2, height / 2, 480, 220, 0x1e1e2e, 1)
-      .setStrokeStyle(3, headerColor).setDepth(10001);
+    const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.82)
+      .setInteractive().setDepth(10000);
+
+    const bg = drawRoundedPanel(this, width / 2 - modalW / 2, height / 2 - 110, modalW, 220, {
+      radius: 16,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.99,
+      strokeColor: headerColor,
+      strokeWidth: 2,
+      depth: 10001
+    });
 
     const title = this.add.text(width / 2, height / 2 - 60, titleStr, {
-      fontFamily: 'Segoe UI, sans-serif',
+      fontFamily: DUSK_FONTS.display,
       fontSize: '20px',
       fontWeight: 'bold',
-      color: '#cdd6f4'
+      color: DUSK_CSS.primaryLight
     }).setOrigin(0.5).setDepth(10002);
 
     const body = this.add.text(width / 2, height / 2, bodyStr, {
-      fontFamily: 'Segoe UI, sans-serif',
+      fontFamily: DUSK_FONTS.body,
       fontSize: '15px',
-      color: '#a6adc8',
+      color: DUSK_CSS.onPrimaryContainer,
       align: 'center',
-      wordWrap: { width: 440 }
+      wordWrap: { width: modalW - 48 }
     }).setOrigin(0.5).setDepth(10002);
 
-    const closeBtn = this.add.rectangle(width / 2, height / 2 + 65, 120, 34, headerColor, 1)
-      .setInteractive({ useHandCursor: true }).setDepth(10002);
-
-    const closeText = this.add.text(width / 2, height / 2 + 65, 'OK', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '14px',
-      fontWeight: 'bold',
-      color: '#11111b'
-    }).setOrigin(0.5).setDepth(10003);
-
-    closeBtn.on('pointerdown', () => {
-      overlay.destroy();
-      bg.destroy();
-      title.destroy();
-      body.destroy();
-      closeBtn.destroy();
-      closeText.destroy();
-    });
+    const okBtn = createPolishedButton(
+      this, width / 2, height / 2 + 65, 136, 38,
+      'OK', 'primary',
+      () => [overlay, bg, title, body, okBtn.container].forEach(el => el.destroy())
+    );
+    okBtn.container.setDepth(10002);
   }
 }

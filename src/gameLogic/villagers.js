@@ -88,17 +88,10 @@ export function generateVillagers(count, villainIndex = null) {
     const nameIdx = i % namesPool.length;
     const name = namesPool[nameIdx];
 
-    // Pick trait (reserve TRAITS.VILLAIN for villain or assign traits dynamically)
+    // Pick trait (all villagers get normal personality traits so the villain blends in)
     const isVillain = (i === chosenVillainIdx);
-    let trait;
-
-    if (isVillain) {
-      trait = TRAITS.VILLAIN;
-    } else {
-      // Pick non-villain trait
-      const availableTraits = traitsPool.filter(t => t.id !== 'villain');
-      trait = availableTraits[i % availableTraits.length];
-    }
+    const availableTraits = traitsPool.filter(t => t.id !== 'villain');
+    const trait = availableTraits[i % availableTraits.length];
 
     const avatar = VILLAGER_AVATARS[i % VILLAGER_AVATARS.length];
     const villager = new Villager(id, name, trait, isVillain, avatar);

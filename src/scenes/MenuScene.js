@@ -1,144 +1,143 @@
 import Phaser from 'phaser';
 import { generatePixelAssets } from '../utils/assetGenerator.js';
+import { preloadGameAssets, buildMaskedPortraitTextures } from '../utils/assetLoader.js';
+import { createDuskBackdrop, drawRoundedPanel, createPolishedButton, bindResponsiveResize, setupHiDpiCamera, getViewportSize } from '../utils/uiHelpers.js';
 import { GameHistoryManager } from '../gameLogic/gameHistory.js';
+import { LEVEL_CONFIGS } from '../gameLogic/levels.js';
 import { SoundFX } from '../utils/audioSystem.js';
+import { DUSK_COLORS, DUSK_CSS, DUSK_FONTS } from '../utils/theme.js';
 
 export class MenuScene extends Phaser.Scene {
   constructor() {
     super({ key: 'MenuScene' });
   }
 
+  init(data = {}) {
+    this.isResize = Boolean(data.isResize);
+  }
+
+  preload() {
+    preloadGameAssets(this);
+  }
+
   create() {
-    const { width, height } = this.scale;
+    const { width, height } = setupHiDpiCamera(this);
 
-    // Pre-generate procedural pixel assets
     generatePixelAssets(this);
+    buildMaskedPortraitTextures(this);
 
-    // Background Gradient (#1a1625 -> #2d1f3d)
-    const graphics = this.add.graphics();
-    graphics.fillGradientStyle(0x1a1625, 0x1a1625, 0x2d1f3d, 0x2d1f3d, 1);
-    graphics.fillRect(0, 0, width, height);
-
-    // Decorative floating particles
-    for (let i = 0; i < 20; i++) {
-      const x = Phaser.Math.Between(40, width - 40);
-      const y = Phaser.Math.Between(40, height - 40);
-      const radius = Phaser.Math.Between(8, 30);
-      const circle = this.add.circle(x, y, radius, 0x7c3aed, 0.05);
-      this.tweens.add({
-        targets: circle,
-        y: y - 40,
-        alpha: 0.12,
-        duration: Phaser.Math.Between(3000, 7000),
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut'
-      });
+    createDuskBackdrop(this, 0.65);
+    if (!this.isResize) {
+      this.cameras.main.fadeIn(260, 18, 22, 19);
     }
 
-    // Logo Frame Box
-    const logoBox = this.add.rectangle(width / 2, 140, 480, 100, 0x111827, 0.6)
-      .setStrokeStyle(2, 0x7c3aed);
+    // Center menu stack cleanly inside any screen height
+    const blockH = 560;
+    const topY = Math.max(24, Math.round((height - blockH) / 2));
+    const cardW = Math.min(600, width - 32);
+    const btnW = Math.min(320, width - 48);
 
-    // Title banner
-    this.add.text(width / 2, 130, 'VILLAGER', {
-      fontFamily: 'Segoe UI, Tahoma, sans-serif',
-      fontSize: '64px',
+    // Center Hero Emblem Card
+    drawRoundedPanel(this, width / 2 - cardW / 2, topY, cardW, 152, {
+      radius: 20,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.90,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 1.5,
+      depth: 10
+    });
+
+    this.add.text(width / 2, topY + 26, '🕯️  DUSK HARBOR MYSTERY', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '12px',
       fontWeight: 'bold',
-      color: '#ffcc00',
-      shadow: { offsetX: 4, offsetY: 4, color: '#000000', blur: 8, fill: true }
-    }).setOrigin(0.5);
+      letterSpacing: 3,
+      color: DUSK_CSS.sageMint
+    }).setOrigin(0.5).setDepth(12);
 
-    // Subtitle
-    this.add.text(width / 2, 205, 'A Mystery of Corrupted Words & Logical Reasoning', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      color: '#d4c5f9'
-    }).setOrigin(0.5);
+    this.add.text(width / 2, topY + 74, 'VILLAGER', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: cardW < 440 ? '48px' : '64px',
+      fontWeight: 'bold',
+      color: DUSK_CSS.primaryLight,
+      shadow: { offsetX: 3, offsetY: 4, color: '#000000', blur: 8, fill: true }
+    }).setOrigin(0.5).setDepth(12);
 
-    // Player Profile Box (Real-time Name & High Score)
+    this.add.text(width / 2, topY + 124, 'A Mystery of Corrupted Words & Village Dispatch Networks', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: cardW < 460 ? '12px' : '15px',
+      color: DUSK_CSS.onPrimaryContainer,
+      align: 'center',
+      wordWrap: { width: cardW - 36 }
+    }).setOrigin(0.5).setDepth(12);
+
+    // Player Profile Pill
     const playerName = GameHistoryManager.getPlayerName();
     const highScore = GameHistoryManager.getHighScore();
+    const profileW = Math.min(460, width - 36);
+    const profileY = topY + 196;
 
-    const profileBox = this.add.rectangle(width / 2, 265, 420, 50, 0x1f2937, 0.9)
-      .setStrokeStyle(2, 0x3b82f6)
-      .setInteractive({ useHandCursor: true });
+    drawRoundedPanel(this, width / 2 - profileW / 2, profileY - 24, profileW, 48, {
+      radius: 24,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.94,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 1.2,
+      depth: 10
+    });
 
-    this.profileText = this.add.text(width / 2, 265, `🕵️ Player: ${playerName} | 🏆 High Score: ${highScore}`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '15px',
+    const profileHit = this.add.rectangle(width / 2, profileY, profileW, 48, 0x000000, 0)
+      .setInteractive({ useHandCursor: true }).setDepth(13);
+
+    this.profileText = this.add.text(width / 2, profileY, `🕵️ Investigator: ${playerName}  •  🏆 Best: ${highScore} pts`, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: profileW < 380 ? '12px' : '14px',
       fontWeight: 'bold',
-      color: '#f59e0b'
-    }).setOrigin(0.5);
+      color: DUSK_CSS.primaryLight
+    }).setOrigin(0.5).setDepth(12);
 
-    profileBox.on('pointerdown', () => {
+    profileHit.on('pointerdown', () => {
       SoundFX.playClick();
       this.promptPlayerName();
     });
 
-    // Start Game Button
-    const playBtnBg = this.add.rectangle(width / 2, 360, 260, 60, 0x7c3aed, 1)
-      .setInteractive({ useHandCursor: true })
-      .setStrokeStyle(3, 0xa78bfa);
+    // Primary & Secondary Menu Buttons
+    createPolishedButton(
+      this, width / 2, topY + 282, btnW, 60,
+      'START INVESTIGATION ▶', 'primary',
+      () => this.scene.start('VillageScene', { level: 1, score: 0 })
+    );
 
-    const playBtnText = this.add.text(width / 2, 360, 'START GAME 🎮', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '22px',
-      fontWeight: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5);
+    createPolishedButton(
+      this, width / 2, topY + 360, btnW, 48,
+      '🗺️ CHAPTERS (LEVELS 1–10)', 'secondary',
+      () => this.showChaptersModal()
+    );
 
-    playBtnBg.on('pointerover', () => {
-      playBtnBg.setFillStyle(0x8b5cf6);
-      this.tweens.add({ targets: [playBtnBg, playBtnText], scaleX: 1.05, scaleY: 1.05, duration: 150 });
-    });
+    createPolishedButton(
+      this, width / 2, topY + 422, btnW, 48,
+      '📜 INVESTIGATION HISTORY', 'secondary',
+      () => this.showHistoryModal()
+    );
 
-    playBtnBg.on('pointerout', () => {
-      playBtnBg.setFillStyle(0x7c3aed);
-      this.tweens.add({ targets: [playBtnBg, playBtnText], scaleX: 1.0, scaleY: 1.0, duration: 150 });
-    });
+    createPolishedButton(
+      this, width / 2, topY + 484, btnW, 48,
+      '📖 HOW TO PLAY', 'secondary',
+      () => this.showRulesModal()
+    );
 
-    playBtnBg.on('pointerdown', () => {
-      SoundFX.playClick();
-      this.scene.start('VillageScene', { level: 1, score: 0 });
-    });
+    this.add.text(width / 2, height - 28, 'Inspect villager pins on the Dusk Village Map, trace dispatch lines, and unmask the culprit.', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '12px',
+      color: DUSK_CSS.muted,
+      align: 'center',
+      wordWrap: { width: width - 48 }
+    }).setOrigin(0.5).setDepth(12);
 
-    // Real-time Game History & Leaderboard Button
-    const historyBtn = this.add.rectangle(width / 2, 440, 260, 50, 0x059669, 1)
-      .setInteractive({ useHandCursor: true })
-      .setStrokeStyle(2, 0x34d399);
+    bindResponsiveResize(this, () => ({}));
 
-    const historyText = this.add.text(width / 2, 440, '📜 GAME HISTORY', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      fontWeight: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5);
-
-    historyBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      this.showHistoryModal();
-    });
-
-    // How to Play Button
-    const howToBtn = this.add.rectangle(width / 2, 515, 260, 50, 0x374151, 1)
-      .setInteractive({ useHandCursor: true })
-      .setStrokeStyle(2, 0x6b7280);
-
-    this.add.text(width / 2, 515, 'HOW TO PLAY 📖', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      color: '#e5e7eb'
-    }).setOrigin(0.5);
-
-    howToBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      this.showRulesModal();
-    });
-
-    // Auto prompt name if default player name
-    if (playerName === 'Inspector Player') {
-      this.time.delayedCall(500, () => this.promptPlayerName());
+    if (!this.isResize && playerName === 'Inspector Player') {
+      this.time.delayedCall(450, () => this.promptPlayerName());
     }
   }
 
@@ -148,122 +147,208 @@ export class MenuScene extends Phaser.Scene {
     if (inputName !== null) {
       const savedName = GameHistoryManager.setPlayerName(inputName);
       const highScore = GameHistoryManager.getHighScore();
-      this.profileText.setText(`🕵️ Player: ${savedName} | 🏆 High Score: ${highScore}`);
+      this.profileText.setText(`🕵️ Investigator: ${savedName}  •  🏆 Best: ${highScore} pts`);
     }
   }
 
-  showHistoryModal() {
-    const { width, height } = this.scale;
-    const history = GameHistoryManager.getGameHistory();
+  showChaptersModal() {
+    const { width, height } = getViewportSize(this);
+    const modalW = Math.min(820, width - 32);
+    const modalH = Math.min(560, height - 32);
 
-    const overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.8).setDepth(10000);
-    const modalBg = this.add.rectangle(width / 2, height / 2, 700, 500, 0x1e1b2e, 1)
-      .setStrokeStyle(3, 0x3b82f6).setDepth(10001);
+    const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.84)
+      .setInteractive().setDepth(10000);
+    const modal = drawRoundedPanel(this, width / 2 - modalW / 2, height / 2 - modalH / 2, modalW, modalH, {
+      radius: 18,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.99,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 2,
+      depth: 10001
+    });
 
-    const title = this.add.text(width / 2, height / 2 - 210, 'REAL-TIME GAME HISTORY & LOGS', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '22px',
+    const title = this.add.text(width / 2, height / 2 - modalH / 2 + 40, 'CHAPTER PROGRESSION (LEVELS 1–10)', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: modalW < 560 ? '18px' : '24px',
       fontWeight: 'bold',
-      color: '#3b82f6'
+      color: DUSK_CSS.primaryLight
+    }).setOrigin(0.5).setDepth(10002);
+
+    const group = [overlay, modal, title];
+    const closeAll = () => group.forEach(el => el.destroy());
+
+    const colW = (modalW - 60) / 2;
+    const rowH = Math.min(60, (modalH - 155) / 5 - 8);
+    const topGridY = height / 2 - modalH / 2 + 82;
+
+    LEVEL_CONFIGS.forEach((cfg, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const cx = width / 2 - modalW / 2 + 24 + col * (colW + 12) + colW / 2;
+      const cy = topGridY + row * (rowH + 10) + rowH / 2;
+
+      const cardG = drawRoundedPanel(this, cx - colW / 2, cy - rowH / 2, colW, rowH, {
+        radius: 12,
+        fillColor: DUSK_COLORS.surfaceDark,
+        fillAlpha: 0.96,
+        strokeColor: DUSK_COLORS.outline,
+        strokeWidth: 1,
+        shadow: false,
+        depth: 10002
+      });
+      const hit = this.add.rectangle(cx, cy, colW, rowH, 0x000000, 0)
+        .setInteractive({ useHandCursor: true }).setDepth(10003);
+
+      const line1 = this.add.text(cx - colW / 2 + 14, cy - 10, `Ch. ${cfg.level}: ${cfg.name}`, {
+        fontFamily: DUSK_FONTS.display,
+        fontSize: '14px',
+        fontWeight: 'bold',
+        color: DUSK_CSS.primaryLight
+      }).setOrigin(0, 0.5).setDepth(10003);
+
+      const modeLabel = cfg.mode.replace(/_/g, ' ').toUpperCase();
+      const line2 = this.add.text(cx - colW / 2 + 14, cy + 11, `${cfg.villagerCount} Villagers • ${cfg.difficulty} • ${modeLabel}`, {
+        fontFamily: DUSK_FONTS.body,
+        fontSize: '11px',
+        color: DUSK_CSS.onPrimaryContainer
+      }).setOrigin(0, 0.5).setDepth(10003);
+
+      hit.on('pointerdown', () => {
+        SoundFX.playClick();
+        closeAll();
+        this.scene.start('VillageScene', { level: cfg.level, score: 0 });
+      });
+
+      group.push(cardG, hit, line1, line2);
+    });
+
+    const closeBtn = createPolishedButton(
+      this, width / 2, height / 2 + modalH / 2 - 36, 150, 38,
+      'CLOSE', 'primary',
+      () => closeAll()
+    );
+    closeBtn.container.setDepth(10002);
+    group.push(closeBtn.container);
+  }
+
+  showHistoryModal() {
+    const { width, height } = getViewportSize(this);
+    const history = GameHistoryManager.getGameHistory();
+    const modalW = Math.min(720, width - 32);
+    const modalH = Math.min(500, height - 32);
+
+    const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.84)
+      .setInteractive().setDepth(10000);
+    const modalBg = drawRoundedPanel(this, width / 2 - modalW / 2, height / 2 - modalH / 2, modalW, modalH, {
+      radius: 18,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.99,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 2,
+      depth: 10001
+    });
+
+    const title = this.add.text(width / 2, height / 2 - modalH / 2 + 38, 'INVESTIGATION HISTORY & LOGS', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: modalW < 520 ? '18px' : '22px',
+      fontWeight: 'bold',
+      color: DUSK_CSS.primaryLight
     }).setOrigin(0.5).setDepth(10002);
 
     const historyGroup = [overlay, modalBg, title];
 
     if (history.length === 0) {
-      const emptyText = this.add.text(width / 2, height / 2 - 20, 'No game rounds recorded yet.\nPlay a game to save real-time history!', {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '16px',
-        color: '#94a3b8',
+      const emptyText = this.add.text(width / 2, height / 2 - 10, 'No investigations recorded yet.\nSolve a chapter to log your results!', {
+        fontFamily: DUSK_FONTS.body,
+        fontSize: '15px',
+        color: DUSK_CSS.muted,
         align: 'center'
       }).setOrigin(0.5).setDepth(10002);
       historyGroup.push(emptyText);
     } else {
-      let startY = height / 2 - 160;
-      history.slice(0, 6).forEach(r => {
-        const outcomeColor = r.outcome === 'VICTORY' ? '#34d399' : '#fca5a5';
-        const cardBg = this.add.rectangle(width / 2, startY + 22, 640, 44, 0x0f172a, 0.9)
-          .setStrokeStyle(1, 0x334155).setDepth(10002);
+      const maxRows = Math.max(3, Math.floor((modalH - 140) / 52));
+      let startY = height / 2 - modalH / 2 + 80;
+      history.slice(0, maxRows).forEach(r => {
+        const outcomeColor = r.outcome === 'VICTORY' ? DUSK_CSS.sageMint : DUSK_CSS.crimsonWash;
+        const cardBg = drawRoundedPanel(this, width / 2 - (modalW - 56) / 2, startY, modalW - 56, 44, {
+          radius: 10,
+          fillColor: DUSK_COLORS.surfaceDark,
+          strokeColor: DUSK_COLORS.outline,
+          strokeWidth: 1,
+          shadow: false,
+          depth: 10002
+        });
 
-        const cardText = this.add.text(width / 2 - 290, startY + 22,
-          `Lvl ${r.level} | ${r.playerName} | ${r.timestamp.split(',')[0]} | ${r.outcome} (+${r.scoreGained} pts) | Culprit: ${r.secretVillainId}`, {
-          fontFamily: 'Segoe UI, sans-serif',
-          fontSize: '13px',
-          fontWeight: 'bold',
-          color: outcomeColor
-        }).setOrigin(0, 0.5).setDepth(10003);
+        const cardText = this.add.text(width / 2 - (modalW - 88) / 2, startY + 22,
+          `Ch. ${r.level} | ${r.playerName} | ${r.timestamp.split(',')[0]} | ${r.outcome} (+${r.scoreGained} pts) | Culprit: ${r.secretVillainId}`, {
+            fontFamily: DUSK_FONTS.body,
+            fontSize: '12.5px',
+            fontWeight: 'bold',
+            color: outcomeColor,
+            wordWrap: { width: modalW - 96 }
+          }).setOrigin(0, 0.5).setDepth(10003);
 
         historyGroup.push(cardBg, cardText);
         startY += 52;
       });
     }
 
-    // Close Button
-    const closeBtn = this.add.rectangle(width / 2, height / 2 + 210, 140, 40, 0xef4444, 1)
-      .setInteractive({ useHandCursor: true }).setDepth(10002);
-
-    const closeText = this.add.text(width / 2, height / 2 + 210, 'CLOSE', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      fontWeight: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5).setDepth(10003);
-
-    closeBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      historyGroup.forEach(el => el.destroy());
-      closeBtn.destroy();
-      closeText.destroy();
-    });
+    const closeBtn = createPolishedButton(
+      this, width / 2, height / 2 + modalH / 2 - 36, 150, 38,
+      'CLOSE', 'primary',
+      () => {
+        historyGroup.forEach(el => el.destroy());
+        closeBtn.container.destroy();
+      }
+    );
+    closeBtn.container.setDepth(10002);
   }
 
   showRulesModal() {
-    const { width, height } = this.scale;
-    const overlay = this.add.rectangle(width / 2, height / 2, width, height, 0x000000, 0.75).setDepth(10000);
-    const modalBg = this.add.rectangle(width / 2, height / 2, 650, 430, 0x1f2937, 1)
-      .setStrokeStyle(3, 0xf59e0b).setDepth(10001);
+    const { width, height } = getViewportSize(this);
+    const modalW = Math.min(660, width - 32);
+    const modalH = Math.min(430, height - 32);
 
-    const title = this.add.text(width / 2, height / 2 - 175, 'INVESTIGATION RULES & HOW TO PLAY', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '22px',
+    const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.84)
+      .setInteractive().setDepth(10000);
+    const modalBg = drawRoundedPanel(this, width / 2 - modalW / 2, height / 2 - modalH / 2, modalW, modalH, {
+      radius: 18,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.99,
+      strokeColor: DUSK_COLORS.primaryLight,
+      strokeWidth: 2,
+      depth: 10001
+    });
+
+    const title = this.add.text(width / 2, height / 2 - modalH / 2 + 40, 'INVESTIGATION RULES & HOW TO PLAY', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: modalW < 500 ? '17px' : '22px',
       fontWeight: 'bold',
-      color: '#f59e0b'
+      color: DUSK_CSS.primaryLight
     }).setOrigin(0.5).setDepth(10002);
 
     const rulesBody = [
-      "1. Walk your investigator through the village using WASD / Arrow keys or D-Pad.",
-      "2. Press [E] or tap 'TALK 🗣️' near villagers to inspect their message memory.",
-      "3. An original sentence enters the village from the Village Head.",
-      "4. EXACTLY ONE villager is the Villain who alters a word when forwarding!",
-      "5. Compare what each villager received vs forwarded to find the culprit.",
-      "6. Tap 'ACCUSE VILLAIN ⚖️' on the culprit to solve the mystery!"
+      '1. Enter or pick an original dispatch sentence at the start of each chapter.',
+      '2. Walk strictly along the village roads using WASD / Arrow Keys (Shift to Sprint) or the D-Pad.',
+      '3. Stop at a villager\'s doorstep on the road and press [E] / Space (or CALL OUT) to summon them outside.',
+      '4. EXACTLY ONE villager is the secret Villain who alters one word when forwarding.',
+      '5. Compare Received vs Forwarded text in the Dossier or Investigation Matrix to find the culprit.',
+      '6. Accuse the true culprit before your 3 attempts run out!'
     ].join('\n\n');
 
-    const rulesText = this.add.text(width / 2, height / 2 - 10, rulesBody, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '15px',
-      color: '#e5e7eb',
+    const rulesText = this.add.text(width / 2, height / 2 - 8, rulesBody, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '13.5px',
+      color: DUSK_CSS.onPrimaryContainer,
       align: 'center',
-      wordWrap: { width: 580 }
+      wordWrap: { width: modalW - 60 }
     }).setOrigin(0.5).setDepth(10002);
 
-    const closeBtn = this.add.rectangle(width / 2, height / 2 + 165, 140, 40, 0xef4444, 1)
-      .setInteractive({ useHandCursor: true }).setDepth(10002);
-
-    const closeText = this.add.text(width / 2, height / 2 + 165, 'CLOSE', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      fontWeight: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5).setDepth(10003);
-
-    closeBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      overlay.destroy();
-      modalBg.destroy();
-      title.destroy();
-      rulesText.destroy();
-      closeBtn.destroy();
-      closeText.destroy();
-    });
+    const closeBtn = createPolishedButton(
+      this, width / 2, height / 2 + modalH / 2 - 36, 150, 38,
+      'CLOSE', 'primary',
+      () => [overlay, modalBg, title, rulesText, closeBtn.container].forEach(el => el.destroy())
+    );
+    closeBtn.container.setDepth(10002);
   }
 }

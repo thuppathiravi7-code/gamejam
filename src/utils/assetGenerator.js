@@ -1,459 +1,446 @@
 /**
- * HIGH QUALITY PIXEL ART ASSET GENERATOR
- * Crisp pixel art textures for Ground, Flora, and Human Character Sprites.
+ * HIGH-DEFINITION PAINTERLY CHARACTER SPRITESHEET & ASSET GENERATOR
+ * Generates 80x104 multi-frame walking spritesheets (4 directions x 4 stride frames)
+ * with articulated moving legs, swinging arms, shaded clothing, and distinct hairstyles/accessories
+ * matching the 8 Dusk Harbor villager portraits.
  */
 
-export function generatePixelAssets(scene) {
-  if (scene.textures.exists('tile_grass')) return;
+const FRAME_W = 80;
+const FRAME_H = 104;
+const DIRS = ['down', 'up', 'left', 'right'];
 
-  const createTexture = (key, width, height, drawFn) => {
-    if (scene.textures.exists(key)) return;
-    const g = scene.make.graphics({ x: 0, y: 0, add: false });
-    drawFn(g, width, height);
-    g.generateTexture(key, width, height);
-    g.destroy();
-  };
+function drawRoundedLimb(ctx, x1, y1, x2, y2, thickness, fillColor, strokeColor = null) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (strokeColor) {
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = thickness + 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = fillColor;
+  ctx.lineWidth = thickness;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
 
-  // 1. Natural Grass Tile (64x64)
-  createTexture('tile_grass', 64, 64, (g) => {
-    g.fillStyle(0x38a169, 1);
-    g.fillRect(0, 0, 64, 64);
+function drawBoot(ctx, x, y, facingDir, bootColor) {
+  ctx.save();
+  ctx.fillStyle = bootColor;
+  ctx.strokeStyle = '#18120e';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (facingDir === 'left') {
+    ctx.ellipse(x - 3, y, 7.5, 4.2, -0.08, 0, Math.PI * 2);
+  } else if (facingDir === 'right') {
+    ctx.ellipse(x + 3, y, 7.5, 4.2, 0.08, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(x, y, 5.5, 4.0, 0, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
 
-    // Natural grass blade patterns
-    g.fillStyle(0x2f855a, 1);
-    for (let i = 0; i < 24; i++) {
-      const x = (i * 17 + 5) % 60;
-      const y = (i * 23 + 9) % 60;
-      g.fillRect(x, y, 2, 5);
-      g.fillRect(x + 2, y + 2, 2, 3);
+function drawCharacterFrame(ctx, ox, oy, dir, frameIdx, style) {
+  ctx.save();
+  ctx.translate(ox, oy);
+
+  // Stride phase: 0 = idle, 1 = left forward, 2 = passing, 3 = right forward
+  const strideAngles = [0, 1, 0, -1];
+  const stride = strideAngles[frameIdx];
+  const bobY = frameIdx === 0 || frameIdx === 2 ? 0 : -2.2;
+
+  const cx = FRAME_W / 2;
+  const hipY = 66 + bobY;
+  const shoulderY = 42 + bobY;
+  const headY = 25 + bobY;
+
+  const darkOutline = '#1a1412';
+  const bootColor = style.boot || '#2b1b12';
+
+  // Soft ground shadow inside frame
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+  ctx.beginPath();
+  ctx.ellipse(cx, 94, 15, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (dir === 'left' || dir === 'right') {
+    const faceSign = dir === 'right' ? 1 : -1;
+    const legSwing = stride * 10.5;
+    const armSwing = -stride * 9;
+
+    // Back Arm
+    drawRoundedLimb(
+      ctx,
+      cx - faceSign * 2, shoulderY + 3,
+      cx - faceSign * 2 - armSwing * 0.8, shoulderY + 21,
+      6.5, style.coatDark || style.shirtDark, darkOutline
+    );
+    ctx.fillStyle = style.skinDark || '#d9a787';
+    ctx.beginPath();
+    ctx.arc(cx - faceSign * 2 - armSwing * 0.8, shoulderY + 22, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Back Leg (darker for 3D depth)
+    const backFootX = cx - legSwing;
+    const backFootY = 89 - Math.max(0, -stride) * 3.5;
+    drawRoundedLimb(ctx, cx, hipY, backFootX, backFootY - 2, 7.8, style.pantsDark || '#1e2430', darkOutline);
+    drawBoot(ctx, backFootX, backFootY, dir, bootColor);
+
+    // Front Leg
+    const frontFootX = cx + legSwing;
+    const frontFootY = 90 - Math.max(0, stride) * 3.5;
+    drawRoundedLimb(ctx, cx, hipY, frontFootX, frontFootY - 2, 8.2, style.pants, darkOutline);
+    drawBoot(ctx, frontFootX, frontFootY, dir, bootColor);
+
+    // Torso / Coat
+    const torsoGrad = ctx.createLinearGradient(cx - 12, shoulderY, cx + 12, hipY + 8);
+    torsoGrad.addColorStop(0, style.coat);
+    torsoGrad.addColorStop(1, style.coatDark || style.coat);
+    ctx.fillStyle = torsoGrad;
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(cx - 10, shoulderY - 2, 20, style.longCoat ? 33 : 27, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Scarf / Vest detail
+    if (style.scarf) {
+      ctx.fillStyle = style.scarf;
+      ctx.beginPath();
+      ctx.roundRect(cx - 9, shoulderY - 2, 18, 7, 3.5);
+      ctx.fill();
+      ctx.stroke();
     }
-    g.fillStyle(0x48bb78, 1);
-    for (let i = 0; i < 16; i++) {
-      const x = (i * 29 + 11) % 60;
-      const y = (i * 13 + 7) % 60;
-      g.fillRect(x, y, 2, 4);
+
+    // Front Arm
+    drawRoundedLimb(
+      ctx,
+      cx + faceSign * 2, shoulderY + 4,
+      cx + faceSign * 2 + armSwing, shoulderY + 22,
+      7, style.coat, darkOutline
+    );
+    ctx.fillStyle = style.skin;
+    ctx.beginPath();
+    ctx.arc(cx + faceSign * 2 + armSwing, shoulderY + 23, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Neck & Head (side profile)
+    ctx.fillStyle = style.skinDark || style.skin;
+    ctx.fillRect(cx - 3.5, headY + 9, 7, 7);
+
+    const headGrad = ctx.createRadialGradient(cx + faceSign * 3, headY - 2, 2, cx, headY, 15);
+    headGrad.addColorStop(0, style.skinLight || style.skin);
+    headGrad.addColorStop(1, style.skin);
+    ctx.fillStyle = headGrad;
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx + faceSign * 1.5, headY, 11.5, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Nose hint
+    ctx.fillStyle = style.skin;
+    ctx.beginPath();
+    ctx.arc(cx + faceSign * 12, headY + 1.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eye & Brow
+    ctx.fillStyle = '#1f1916';
+    ctx.beginPath();
+    ctx.ellipse(cx + faceSign * 6.5, headY - 0.5, 1.7, 2.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (style.glasses) {
+      ctx.strokeStyle = '#d4a359';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx + faceSign * 6.5, headY - 0.5, 3.6, 0, Math.PI * 2);
+      ctx.stroke();
     }
-  });
 
-  // 2. Cobblestone / Dirt Path Tile (64x64)
-  createTexture('tile_dirt', 64, 64, (g) => {
-    g.fillStyle(0xd69e2e, 1);
-    g.fillRect(0, 0, 64, 64);
-    g.fillStyle(0xb7791f, 1);
-    for (let i = 0; i < 20; i++) {
-      const x = (i * 19 + 3) % 60;
-      const y = (i * 31 + 5) % 60;
-      g.fillRect(x, y, 6, 4);
+    if (style.beard) {
+      ctx.fillStyle = style.hair;
+      ctx.beginPath();
+      ctx.arc(cx + faceSign * 4, headY + 6, 7.5, 0, Math.PI);
+      ctx.fill();
     }
-  });
 
-  // 3. Human Hero Investigator (36x48 HD Detailed Pixel Character)
-  const directions = ['down', 'up', 'left', 'right'];
-  directions.forEach(dir => {
-    createTexture(`player_hero_${dir}`, 36, 48, (g) => {
-      // Soft shadow
-      g.fillStyle(0x000000, 0.3);
-      g.fillCircle(18, 44, 10);
+    // Hair & Hat
+    ctx.fillStyle = style.hair;
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx - faceSign * 1.5, headY - 3, 12.2, Math.PI * 0.65, Math.PI * 2.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-      // Boots
-      g.fillStyle(0x451a03, 1);
-      g.fillRect(10, 42, 6, 4);
-      g.fillRect(20, 42, 6, 4);
+    if (style.hat) {
+      ctx.fillStyle = style.hat;
+      ctx.beginPath();
+      ctx.ellipse(cx + faceSign * 1, headY - 10, 15, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(cx - 9, headY - 18, 18, 9, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else {
+    // DOWN or UP view with alternating left/right leg stride & arm swing
+    const isUp = (dir === 'up');
+    const leftLegLift = stride > 0 ? 5.5 : stride < 0 ? -2.5 : 0;
+    const rightLegLift = stride < 0 ? 5.5 : stride > 0 ? -2.5 : 0;
+    const leftArmLift = -stride * 5.5;
+    const rightArmLift = stride * 5.5;
 
-      // Pants (Blue jeans)
-      g.fillStyle(0x1d4ed8, 1);
-      g.fillRect(11, 32, 6, 10);
-      g.fillRect(19, 32, 6, 10);
-      g.fillRect(10, 30, 16, 4);
+    // Left & Right Legs (clear alternating stride)
+    const leftFootY = 89 - leftLegLift;
+    const rightFootY = 89 - rightLegLift;
+    drawRoundedLimb(ctx, cx - 6, hipY, cx - 6.5, leftFootY - 2, 7.6, stride > 0 ? style.pants : (style.pantsDark || style.pants), darkOutline);
+    drawRoundedLimb(ctx, cx + 6, hipY, cx + 6.5, rightFootY - 2, 7.6, stride < 0 ? style.pants : (style.pantsDark || style.pants), darkOutline);
+    drawBoot(ctx, cx - 6.5, leftFootY, dir, bootColor);
+    drawBoot(ctx, cx + 6.5, rightFootY, dir, bootColor);
 
-      // Shirt (White shirt with collar)
-      g.fillStyle(0xf8fafc, 1);
-      g.fillRect(9, 18, 18, 13);
-      g.fillStyle(0xe2e8f0, 1);
-      g.fillRect(11, 18, 14, 2);
+    // Left & Right Swinging Arms
+    drawRoundedLimb(ctx, cx - 12, shoulderY + 4, cx - 15, shoulderY + 21 + leftArmLift, 6.4, style.coat, darkOutline);
+    drawRoundedLimb(ctx, cx + 12, shoulderY + 4, cx + 15, shoulderY + 21 + rightArmLift, 6.4, style.coat, darkOutline);
+    ctx.fillStyle = style.skin;
+    ctx.beginPath();
+    ctx.arc(cx - 15, shoulderY + 22 + leftArmLift, 3.4, 0, Math.PI * 2);
+    ctx.arc(cx + 15, shoulderY + 22 + rightArmLift, 3.4, 0, Math.PI * 2);
+    ctx.fill();
 
-      // Arms
-      g.fillStyle(0xfde047, 1);
-      g.fillRect(6, 20, 4, 10);
-      g.fillRect(26, 20, 4, 10);
+    // Torso / Coat / Apron
+    const torsoGrad = ctx.createLinearGradient(cx - 13, shoulderY, cx + 13, hipY + 8);
+    torsoGrad.addColorStop(0, style.coat);
+    torsoGrad.addColorStop(1, style.coatDark || style.coat);
+    ctx.fillStyle = torsoGrad;
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(cx - 13, shoulderY - 2, 26, style.longCoat ? 33 : 27, 8);
+    ctx.fill();
+    ctx.stroke();
 
-      // Head skin
-      g.fillStyle(0xfde047, 1);
-      g.fillCircle(18, 11, 7);
+    if (!isUp && style.shirt) {
+      ctx.fillStyle = style.shirt;
+      ctx.beginPath();
+      ctx.moveTo(cx - 5, shoulderY);
+      ctx.lineTo(cx + 5, shoulderY);
+      ctx.lineTo(cx, shoulderY + 13);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-      // Black Hair
-      g.fillStyle(0x0f172a, 1);
-      g.fillCircle(18, 8, 8);
-      g.fillRect(10, 4, 16, 6);
+    if (style.apron && !isUp) {
+      ctx.fillStyle = style.apron;
+      ctx.beginPath();
+      ctx.roundRect(cx - 8, shoulderY + 9, 16, 17, 4);
+      ctx.fill();
+    }
 
-      // Eyes
-      g.fillStyle(0x0f172a, 1);
-      if (dir === 'down') {
-        g.fillRect(14, 11, 2, 3);
-        g.fillRect(20, 11, 2, 3);
-      } else if (dir === 'left') {
-        g.fillRect(12, 11, 2, 3);
-      } else if (dir === 'right') {
-        g.fillRect(22, 11, 2, 3);
+    if (style.scarf) {
+      ctx.fillStyle = style.scarf;
+      ctx.beginPath();
+      ctx.roundRect(cx - 11, shoulderY - 2, 22, 6.5, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Neck & Head
+    ctx.fillStyle = style.skinDark || style.skin;
+    ctx.fillRect(cx - 4, headY + 9, 8, 7);
+
+    const headGrad = ctx.createRadialGradient(cx - 3, headY - 3, 2, cx, headY, 15);
+    headGrad.addColorStop(0, style.skinLight || style.skin);
+    headGrad.addColorStop(1, style.skin);
+    ctx.fillStyle = headGrad;
+    ctx.strokeStyle = darkOutline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, headY, 12.2, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (isUp) {
+      // Full hair coverage on back of head
+      ctx.fillStyle = style.hair;
+      ctx.beginPath();
+      ctx.arc(cx, headY - 1, 12.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Eyes & Brows
+      ctx.fillStyle = '#1f1916';
+      ctx.beginPath();
+      ctx.ellipse(cx - 4.5, headY + 0.5, 1.6, 2.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 4.5, headY + 0.5, 1.6, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle warm mouth / smile
+      ctx.strokeStyle = '#8b5742';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(cx, headY + 5.5, 3.2, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+
+      if (style.glasses) {
+        ctx.strokeStyle = '#d4a359';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(cx - 4.5, headY + 0.5, 3.6, 0, Math.PI * 2);
+        ctx.moveTo(cx - 0.9, headY + 0.5);
+        ctx.lineTo(cx + 0.9, headY + 0.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx + 4.5, headY + 0.5, 3.6, 0, Math.PI * 2);
+        ctx.stroke();
       }
-    });
+
+      if (style.beard) {
+        ctx.fillStyle = style.hair;
+        ctx.beginPath();
+        ctx.arc(cx, headY + 5.5, 9.5, 0.1, Math.PI - 0.1);
+        ctx.fill();
+      }
+
+      // Top hair
+      ctx.fillStyle = style.hair;
+      ctx.strokeStyle = darkOutline;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, headY - 4, 12.6, Math.PI, Math.PI * 2);
+      ctx.quadraticCurveTo(cx + 4, headY - 5, cx, headY - 8);
+      ctx.quadraticCurveTo(cx - 5, headY - 5, cx - 12.6, headY - 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    if (style.hat) {
+      ctx.fillStyle = style.hat;
+      ctx.strokeStyle = darkOutline;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, headY - 10, 16, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(cx - 10, headY - 19, 20, 10, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function buildSpritesheetForCharacter(scene, key, style) {
+  if (scene.textures.exists(key)) return;
+
+  // 4 columns (frames 0..3) x 4 rows (down, up, left, right)
+  const tex = scene.textures.createCanvas(key, FRAME_W * 4, FRAME_H * 4);
+  const ctx = tex.getContext();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  DIRS.forEach((dir, rowIdx) => {
+    for (let colIdx = 0; colIdx < 4; colIdx++) {
+      drawCharacterFrame(ctx, colIdx * FRAME_W, rowIdx * FRAME_H, dir, colIdx, style);
+    }
   });
 
-  // Base fallback
-  createTexture('player_hero', 36, 48, (g) => {
-    g.fillStyle(0x000000, 0.3);
-    g.fillCircle(18, 44, 10);
-    g.fillStyle(0x451a03, 1);
-    g.fillRect(10, 42, 6, 4);
-    g.fillRect(20, 42, 6, 4);
-    g.fillStyle(0x1d4ed8, 1);
-    g.fillRect(11, 32, 6, 10);
-    g.fillRect(19, 32, 6, 10);
-    g.fillStyle(0xf8fafc, 1);
-    g.fillRect(9, 18, 18, 13);
-    g.fillStyle(0xfde047, 1);
-    g.fillCircle(18, 11, 7);
-    g.fillStyle(0x0f172a, 1);
-    g.fillCircle(18, 8, 8);
-    g.fillRect(14, 11, 2, 3);
-    g.fillRect(20, 11, 2, 3);
+  tex.refresh();
+
+  // Register spritesheet frames cleanly
+  for (let rowIdx = 0; rowIdx < 4; rowIdx++) {
+    for (let colIdx = 0; colIdx < 4; colIdx++) {
+      const frameIndex = rowIdx * 4 + colIdx;
+      tex.add(frameIndex, 0, colIdx * FRAME_W, rowIdx * FRAME_H, FRAME_W, FRAME_H);
+    }
+  }
+
+  // Register walk animations
+  DIRS.forEach((dir, rowIdx) => {
+    const animKey = `${key}_walk_${dir}`;
+    if (!scene.anims.exists(animKey)) {
+      const start = rowIdx * 4;
+      scene.anims.create({
+        key: animKey,
+        frames: [
+          { key, frame: start + 1 },
+          { key, frame: start + 0 },
+          { key, frame: start + 3 },
+          { key, frame: start + 2 }
+        ],
+        frameRate: 9,
+        repeat: -1
+      });
+    }
+  });
+}
+
+export function generatePixelAssets(scene) {
+  // 1. Investigator Hero (Trenchcoat Detective matching Dusk aesthetic)
+  buildSpritesheetForCharacter(scene, 'player_hero_sheet', {
+    skin: '#f2c2a2',
+    skinLight: '#f8d8c0',
+    skinDark: '#d69e7c',
+    hair: '#3e2723',
+    coat: '#4b5563',
+    coatDark: '#374151',
+    shirt: '#f8fafc',
+    scarf: '#d97706',
+    pants: '#1f2937',
+    pantsDark: '#111827',
+    boot: '#3b2314',
+    hat: '#292524',
+    longCoat: true
   });
 
-  // 4. Human Villager Character Sprites (8 Outfits)
+  // 2. 8 Distinct Villager Character Sheets matching portrait_1..8
   const npcStyles = [
-    { skin: 0xfde047, hair: 0x78350f, shirt: 0xdc2626, pants: 0x1e293b, hat: false },
-    { skin: 0xfde047, hair: 0x1e293b, shirt: 0x2563eb, pants: 0x374151, hat: false },
-    { skin: 0xfde047, hair: 0xca8a04, shirt: 0x16a34a, pants: 0x78350f, hat: true },
-    { skin: 0xfde047, hair: 0x0f172a, shirt: 0xd97706, pants: 0x1f2937, hat: false },
-    { skin: 0xfde047, hair: 0x475569, shirt: 0x9333ea, pants: 0x1e1b2e, hat: false },
-    { skin: 0xfde047, hair: 0x78350f, shirt: 0x0284c7, pants: 0x451a03, hat: false },
-    { skin: 0xfde047, hair: 0x15803d, shirt: 0xe11d48, pants: 0x1e293b, hat: false },
-    { skin: 0xfde047, hair: 0x0f172a, shirt: 0xca8a04, pants: 0x374151, hat: true }
+    // 1: Archivist (amber scarf, tweed vest, brass glasses)
+    { skin: '#f1c2a0', skinLight: '#f8d7be', hair: '#6b4226', coat: '#78553a', coatDark: '#593e29', shirt: '#fef3c7', scarf: '#d97706', pants: '#292524', glasses: true },
+    // 2: Guard Captain (silver-blonde hair, teal tunic, dark leather cloak)
+    { skin: '#edd0bc', skinLight: '#f7e2d4', hair: '#cbd5e1', coat: '#0f766e', coatDark: '#115e59', scarf: '#334155', pants: '#1e293b', longCoat: true },
+    // 3: Apothecary (auburn hair, emerald shawl)
+    { skin: '#f0be9e', skinLight: '#f9d8c3', hair: '#9a3412', coat: '#15803d', coatDark: '#14532d', shirt: '#fef9c3', scarf: '#34d399', pants: '#3f2e21' },
+    // 4: Ferryman (salt-pepper beard, knit cap, olive oilskin)
+    { skin: '#e2ae8c', skinLight: '#f0c8ae', hair: '#94a3b8', coat: '#856e28', coatDark: '#5c4b19', pants: '#1e293b', hat: '#334155', beard: true, longCoat: true },
+    // 5: Tailor (curly dark hair, amber vest, cream sleeves)
+    { skin: '#eec0a0', skinLight: '#f9d9c2', hair: '#27272a', coat: '#b45309', coatDark: '#78350f', shirt: '#fffbeb', scarf: '#facc15', pants: '#27272a' },
+    // 6: Baker (chestnut hair, linen kerchief, flour apron)
+    { skin: '#f2c4a6', skinLight: '#f9dac6', hair: '#6d3b27', coat: '#be5b4c', coatDark: '#943c30', apron: '#fef3c7', hat: '#f5f5f4', pants: '#3f2e26' },
+    // 7: Storyteller (rust cloak, plumed hat, beard)
+    { skin: '#e9b796', skinLight: '#f6d2ba', hair: '#451a03', coat: '#9a3412', coatDark: '#7c2d12', scarf: '#fbbf24', pants: '#292524', hat: '#57534e', beard: true, longCoat: true },
+    // 8: Elder Clockmaker (silver hair, leather apron, jacket)
+    { skin: '#e8bca0', skinLight: '#f4d4bf', hair: '#d4d4d8', coat: '#475569', coatDark: '#334155', apron: '#78350f', pants: '#1e293b', beard: true, glasses: true }
   ];
 
   npcStyles.forEach((style, idx) => {
-    createTexture(`npc_human_${idx + 1}`, 36, 48, (g) => {
-      // Shadow
-      g.fillStyle(0x000000, 0.3);
-      g.fillCircle(18, 44, 10);
+    buildSpritesheetForCharacter(scene, `npc_sheet_${idx + 1}`, style);
+  });
 
-      // Boots
-      g.fillStyle(0x451a03, 1);
-      g.fillRect(10, 42, 6, 4);
-      g.fillRect(20, 42, 6, 4);
-
-      // Pants
-      g.fillStyle(style.pants, 1);
-      g.fillRect(11, 32, 6, 10);
-      g.fillRect(19, 32, 6, 10);
-      g.fillRect(10, 30, 16, 4);
-
-      // Shirt
-      g.fillStyle(style.shirt, 1);
-      g.fillRect(9, 18, 18, 13);
-
-      // Arms
-      g.fillStyle(style.skin, 1);
-      g.fillRect(6, 20, 4, 10);
-      g.fillRect(26, 20, 4, 10);
-
-      // Head skin
-      g.fillStyle(style.skin, 1);
-      g.fillCircle(18, 11, 7);
-
-      // Hair
-      g.fillStyle(style.hair, 1);
-      g.fillCircle(18, 8, 8);
-
-      if (style.hat) {
-        g.fillStyle(0xb45309, 1);
-        g.fillRect(6, 4, 24, 4);
-        g.fillRect(10, 0, 16, 5);
-      }
-
-      // Eyes
-      g.fillStyle(0x0f172a, 1);
-      g.fillRect(14, 11, 2, 3);
-      g.fillRect(20, 11, 2, 3);
+  // Fallback legacy static icons (used if any non-sheet texture is referenced)
+  if (!scene.textures.exists('player_hero_down')) {
+    const tex = scene.textures.createCanvas('player_hero_down', FRAME_W, FRAME_H);
+    drawCharacterFrame(tex.getContext(), 0, 0, 'down', 0, {
+      skin: '#f2c2a2', hair: '#3e2723', coat: '#4b5563', shirt: '#f8fafc', scarf: '#d97706', pants: '#1f2937', hat: '#292524', longCoat: true
     });
-  });
-
-  // 5. Red-Tiled Roof Cottage (100x80) - Exact match to image spec
-  createTexture('red_roof_cottage', 100, 80, (g) => {
-    // Drop shadow
-    g.fillStyle(0x000000, 0.25);
-    g.fillEllipse(50, 72, 90, 16);
-
-    // Wall (Cream/White Plaster)
-    g.fillStyle(0xfffbeb, 1);
-    g.fillRect(12, 32, 76, 40);
-    g.lineStyle(2, 0x78350f, 1);
-    g.strokeRect(12, 32, 76, 40);
-
-    // Red-Tiled Roof (Isometric angled red roof)
-    g.fillStyle(0xd97706, 1);
-    g.beginPath();
-    g.moveTo(50, 4);
-    g.lineTo(96, 32);
-    g.lineTo(4, 32);
-    g.closePath();
-    g.fillPath();
-    g.fillStyle(0xdc2626, 1);
-    g.beginPath();
-    g.moveTo(50, 4);
-    g.lineTo(92, 30);
-    g.lineTo(8, 30);
-    g.closePath();
-    g.fillPath();
-
-    // Roof tile lines
-    g.lineStyle(1, 0x991b1b, 0.8);
-    for (let y = 10; y < 30; y += 6) {
-      g.lineBetween(50 - (y - 4) * 1.5, y, 50 + (y - 4) * 1.5, y);
-    }
-
-    // Door (Wooden Brown)
-    g.fillStyle(0x92400e, 1);
-    g.fillRect(42, 48, 16, 24);
-    g.lineStyle(1, 0x451a03, 1);
-    g.strokeRect(42, 48, 16, 24);
-    // Door knob
-    g.fillStyle(0xfacc15, 1);
-    g.fillCircle(55, 60, 2);
-
-    // Windows (Blue glass)
-    g.fillStyle(0x38bdf8, 1);
-    g.fillRect(20, 44, 14, 14);
-    g.fillRect(66, 44, 14, 14);
-    g.lineStyle(1, 0x1e3a8a, 1);
-    g.strokeRect(20, 44, 14, 14);
-    g.strokeRect(66, 44, 14, 14);
-  });
-
-  // 6. Grand Golden Temple (140x130) - Exact match to image spec
-  createTexture('grand_temple', 140, 130, (g) => {
-    // Elevated Grey Stone Base Platform & Steps
-    g.fillStyle(0x64748b, 1);
-    g.fillRect(10, 60, 120, 65);
-    g.fillStyle(0x94a3b8, 1);
-    g.fillRect(15, 65, 110, 55);
-    g.lineStyle(2, 0x334155, 1);
-    g.strokeRect(10, 60, 120, 65);
-
-    // Front Steps
-    g.fillStyle(0xcbd5e1, 1);
-    g.fillRect(45, 105, 50, 20);
-    g.lineStyle(1, 0x475569, 1);
-    g.strokeRect(45, 105, 50, 20);
-    g.lineBetween(45, 112, 95, 112);
-
-    // Temple Pillars & Entrance
-    g.fillStyle(0xfffbeb, 1);
-    g.fillRect(28, 40, 84, 45);
-    g.fillStyle(0xfbbf24, 1);
-    g.fillRect(34, 40, 10, 45);
-    g.fillRect(54, 40, 10, 45);
-    g.fillRect(76, 40, 10, 45);
-    g.fillRect(96, 40, 10, 45);
-
-    // Temple Door
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(58, 55, 24, 30);
-
-    // Tiered Golden Roof (Pyramid Shikhara)
-    g.fillStyle(0xd97706, 1);
-    g.fillRect(24, 30, 92, 12);
-    g.fillStyle(0xf59e0b, 1);
-    g.fillRect(32, 20, 76, 12);
-    g.fillStyle(0xfacc15, 1);
-    g.fillRect(44, 10, 52, 12);
-    g.fillStyle(0xfef08a, 1);
-    g.beginPath();
-    g.moveTo(70, 0);
-    g.lineTo(84, 10);
-    g.lineTo(56, 10);
-    g.closePath();
-    g.fillPath();
-
-    // Red Flag Kalash on Top
-    g.fillStyle(0xdc2626, 1);
-    g.beginPath();
-    g.moveTo(70, -12);
-    g.lineTo(85, -6);
-    g.lineTo(70, 0);
-    g.closePath();
-    g.fillPath();
-    g.lineStyle(2, 0x78350f, 1);
-    g.lineBetween(70, -14, 70, 2);
-  });
-
-  // 7. Water Well with Canopy & Bucket (70x75)
-  createTexture('water_well_roof', 70, 75, (g) => {
-    // Shadow
-    g.fillStyle(0x000000, 0.2);
-    g.fillCircle(35, 65, 25);
-
-    // Circular Stone Well Wall
-    g.fillStyle(0x64748b, 1);
-    g.fillCircle(35, 52, 22);
-    g.fillStyle(0x38bdf8, 1); // Water inside
-    g.fillCircle(35, 52, 16);
-    g.lineStyle(2, 0x334155, 1);
-    g.strokeCircle(35, 52, 22);
-
-    // Wooden Support Posts
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(15, 15, 6, 40);
-    g.fillRect(49, 15, 6, 40);
-
-    // Wooden Canopy Roof
-    g.fillStyle(0x92400e, 1);
-    g.beginPath();
-    g.moveTo(35, 2);
-    g.lineTo(65, 18);
-    g.lineTo(5, 18);
-    g.closePath();
-    g.fillPath();
-    g.lineStyle(1, 0x451a03, 1);
-    g.strokePath();
-
-    // Hanging Bucket
-    g.lineStyle(1, 0xe2e8f0, 1);
-    g.lineBetween(35, 18, 35, 34);
-    g.fillStyle(0xb45309, 1);
-    g.fillRect(30, 34, 10, 10);
-
-    // Wooden Barrel beside well
-    g.fillStyle(0x92400e, 1);
-    g.fillRect(56, 46, 12, 16);
-    g.lineStyle(1, 0xfacc15, 1);
-    g.lineBetween(56, 50, 68, 50);
-    g.lineBetween(56, 58, 68, 58);
-  });
-
-  // 8. Golden Haystack (60x65)
-  createTexture('haystack', 60, 65, (g) => {
-    g.fillStyle(0x000000, 0.2);
-    g.fillCircle(30, 58, 24);
-
-    g.fillStyle(0xca8a04, 1);
-    g.beginPath();
-    g.moveTo(30, 5);
-    g.lineTo(55, 58);
-    g.lineTo(5, 58);
-    g.closePath();
-    g.fillPath();
-
-    g.fillStyle(0xeab308, 1);
-    g.beginPath();
-    g.moveTo(30, 8);
-    g.lineTo(50, 56);
-    g.lineTo(10, 56);
-    g.closePath();
-    g.fillPath();
-
-    // Straw texture lines
-    g.lineStyle(1, 0xa16207, 0.6);
-    for (let y = 15; y < 55; y += 8) {
-      g.lineBetween(30 - (y - 5) * 0.4, y, 30 + (y - 5) * 0.4, y);
-    }
-  });
-
-  // 9. Farm Field Plot (160x100)
-  createTexture('farm_field_plot', 160, 100, (g) => {
-    // Dirt Plot Base
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(0, 0, 160, 100);
-    g.lineStyle(2, 0x451a03, 1);
-    g.strokeRect(0, 0, 160, 100);
-
-    // Crop Rows (Green plants in dark furrows)
-    for (let r = 12; r < 90; r += 18) {
-      g.fillStyle(0x451a03, 1);
-      g.fillRect(6, r - 2, 148, 14);
-
-      for (let c = 14; c < 145; c += 16) {
-        g.fillStyle(0x16a34a, 1);
-        g.fillCircle(c, r + 4, 6);
-        g.fillStyle(0x4ade80, 1);
-        g.fillCircle(c - 1, r + 3, 3);
-      }
-    }
-
-    // Wooden Border Fence
-    g.lineStyle(2, 0x92400e, 1);
-    g.strokeRect(2, 2, 156, 96);
-  });
-
-  // 10. Wooden Arch Bridge Across River (80x70)
-  createTexture('wooden_bridge', 80, 70, (g) => {
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(0, 10, 80, 50);
-    g.lineStyle(2, 0x451a03, 1);
-    g.strokeRect(0, 10, 80, 50);
-
-    // Plank lines
-    g.lineStyle(1, 0x451a03, 1);
-    for (let x = 8; x < 80; x += 10) {
-      g.lineBetween(x, 10, x, 60);
-    }
-
-    // Side Guard Rails
-    g.fillStyle(0x92400e, 1);
-    g.fillRect(0, 4, 80, 8);
-    g.fillRect(0, 58, 80, 8);
-    g.lineStyle(1, 0xfacc15, 1);
-    g.strokeRect(0, 4, 80, 8);
-    g.strokeRect(0, 58, 80, 8);
-  });
-
-  // 11. Lush Green Tree (70x85) - Match exact round canopy
-  createTexture('lush_tree', 70, 85, (g) => {
-    // Shadow
-    g.fillStyle(0x000000, 0.25);
-    g.fillEllipse(35, 78, 40, 14);
-
-    // Trunk
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(30, 48, 10, 30);
-    g.lineStyle(1, 0x451a03, 1);
-    g.strokeRect(30, 48, 10, 30);
-
-    // Canopy layers (Lush green round canopy)
-    g.fillStyle(0x15803d, 1);
-    g.fillCircle(35, 36, 28);
-    g.fillCircle(22, 28, 20);
-    g.fillCircle(48, 28, 20);
-    g.fillCircle(35, 20, 22);
-
-    g.fillStyle(0x22c55e, 1);
-    g.fillCircle(32, 32, 22);
-    g.fillCircle(22, 24, 16);
-    g.fillCircle(45, 24, 16);
-
-    g.fillStyle(0x4ade80, 1);
-    g.fillCircle(30, 20, 12);
-    g.fillCircle(20, 18, 8);
-  });
-
-  // 12. Parchment Map Legend Card (140x170) - Exact match to bottom-right legend
-  createTexture('legend_card', 140, 170, (g) => {
-    // Shadow
-    g.fillStyle(0x000000, 0.3);
-    g.fillRect(4, 4, 136, 166);
-
-    // Parchment paper background
-    g.fillStyle(0xfef3c7, 0.98);
-    g.fillRect(0, 0, 136, 166);
-    g.lineStyle(2, 0x78350f, 1);
-    g.strokeRect(0, 0, 136, 166);
-
-    // Header
-    g.fillStyle(0x78350f, 1);
-    g.fillRect(0, 0, 136, 26);
-
-    // Inner border line
-    g.lineStyle(1, 0xd97706, 1);
-    g.strokeRect(4, 4, 128, 158);
-  });
+    tex.refresh();
+  }
 }

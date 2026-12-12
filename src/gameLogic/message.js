@@ -113,6 +113,9 @@ export function corruptSentence(sentence, messageTemplate = null) {
     if (cleanOrig.toLowerCase() === "is") repl = "is not";
     if (cleanOrig.toLowerCase() === "are") repl = "are not";
     if (cleanOrig.toLowerCase() === "will") repl = "won't";
+    if (repl.toLowerCase() === cleanOrig.toLowerCase()) {
+      repl = cleanOrig.toLowerCase() === "fake" ? "ruined" : "never";
+    }
 
     let finalRepl = (orig[0] === orig[0].toUpperCase()) ? repl.charAt(0).toUpperCase() + repl.slice(1) : repl;
     if (punc) finalRepl += punc[0];

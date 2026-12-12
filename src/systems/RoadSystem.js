@@ -1,78 +1,152 @@
 /**
  * ROAD SYSTEM & STRICT ROAD MOVEMENT CONSTRAINT MANAGER
- * Enforces strict player movement exclusively along orange/yellow road paths.
- * Positions villagers along the roadside for easy interaction.
+ * Coordinates calibrated directly against village_map_terrain.jpg (1344x756)
+ * so the investigator's feet stay strictly inside the painted cobblestone & dirt roads,
+ * and every villager enters/exits exclusively through a real cottage doorway.
  */
 
+const ROAD_NODES = {
+  W_ENTRY: [0.030, 0.720],
+  BRIDGE_W: [0.145, 0.655],
+  BRIDGE_MID: [0.210, 0.620],
+  BRIDGE_E: [0.275, 0.595],
+
+  // 8-point cobblestone plaza ring around central fountain
+  PLAZA_W: [0.420, 0.545],
+  PLAZA_NW: [0.440, 0.475],
+  PLAZA_N: [0.500, 0.445],
+  PLAZA_NE: [0.560, 0.475],
+  PLAZA_E: [0.575, 0.540],
+  PLAZA_SE: [0.550, 0.610],
+  PLAZA_S: [0.495, 0.635],
+  PLAZA_SW: [0.435, 0.605],
+
+  // North Belltower courtyard & stairs
+  TEMPLE_STEPS: [0.500, 0.355],
+  TEMPLE_YARD: [0.458, 0.292],
+
+  // North-West dirt trail outside belltower wall
+  NW_FORK: [0.415, 0.395],
+  NW_MID: [0.355, 0.315],
+  NW_COTTAGE: [0.312, 0.245],
+  NW_UPPER: [0.342, 0.145],
+  NW_EXIT: [0.295, 0.035],
+
+  // South cobblestone avenue
+  SOUTH_MID: [0.465, 0.725],
+  SOUTH_LOW: [0.450, 0.825],
+  SOUTH_EXIT: [0.405, 0.960],
+
+  // East cobblestone & dirt network
+  EAST_MID: [0.655, 0.495],
+  EAST_FORK: [0.745, 0.415],
+  EAST_CROSS: [0.805, 0.315],
+  NE_FORK: [0.860, 0.255],
+  NE_EXIT: [0.965, 0.245],
+  NE_TWIN_DOOR: [0.855, 0.220],
+
+  // South-East dirt road
+  SE_TURN_1: [0.790, 0.465],
+  SE_TURN_2: [0.800, 0.545],
+  SE_TURN_3: [0.865, 0.680],
+  SE_TURN_4: [0.825, 0.785],
+  SE_TURN_5: [0.735, 0.865],
+  SE_EXIT: [0.640, 0.965]
+};
+
+const ROAD_EDGES = [
+  ['W_ENTRY', 'BRIDGE_W'],
+  ['BRIDGE_W', 'BRIDGE_MID'],
+  ['BRIDGE_MID', 'BRIDGE_E'],
+  ['BRIDGE_E', 'PLAZA_W'],
+
+  ['PLAZA_W', 'PLAZA_NW'],
+  ['PLAZA_NW', 'PLAZA_N'],
+  ['PLAZA_N', 'PLAZA_NE'],
+  ['PLAZA_NE', 'PLAZA_E'],
+  ['PLAZA_E', 'PLAZA_SE'],
+  ['PLAZA_SE', 'PLAZA_S'],
+  ['PLAZA_S', 'PLAZA_SW'],
+  ['PLAZA_SW', 'PLAZA_W'],
+
+  ['PLAZA_N', 'TEMPLE_STEPS'],
+  ['TEMPLE_STEPS', 'TEMPLE_YARD'],
+
+  ['PLAZA_NW', 'NW_FORK'],
+  ['NW_FORK', 'NW_MID'],
+  ['NW_MID', 'NW_COTTAGE'],
+  ['NW_COTTAGE', 'NW_UPPER'],
+  ['NW_UPPER', 'NW_EXIT'],
+
+  ['PLAZA_S', 'SOUTH_MID'],
+  ['SOUTH_MID', 'SOUTH_LOW'],
+  ['SOUTH_LOW', 'SOUTH_EXIT'],
+
+  ['PLAZA_E', 'EAST_MID'],
+  ['EAST_MID', 'EAST_FORK'],
+  ['EAST_FORK', 'EAST_CROSS'],
+  ['EAST_CROSS', 'NE_FORK'],
+  ['NE_FORK', 'NE_EXIT'],
+  ['NE_FORK', 'NE_TWIN_DOOR'],
+
+  ['EAST_FORK', 'SE_TURN_1'],
+  ['SE_TURN_1', 'SE_TURN_2'],
+  ['SE_TURN_2', 'SE_TURN_3'],
+  ['SE_TURN_3', 'SE_TURN_4'],
+  ['SE_TURN_4', 'SE_TURN_5'],
+  ['SE_TURN_5', 'SE_EXIT']
+];
+
+// Calibrated front doorways of actual cottages & belltower on village_map_terrain.jpg
+const HOUSE_DOORS = [
+  { door: [0.068, 0.625], porch: [0.095, 0.654], road: [0.115, 0.672] }, // 1. West Bridge Cottage
+  { door: [0.376, 0.448], porch: [0.402, 0.472], road: [0.432, 0.498] }, // 2. Inner-West Garden Cottage
+  { door: [0.448, 0.242], porch: [0.460, 0.285], road: [0.462, 0.300] }, // 3. Northern Belltower Chapel
+  { door: [0.585, 0.408], porch: [0.568, 0.440], road: [0.556, 0.470] }, // 4. North-East Plaza Cottage
+  { door: [0.418, 0.728], porch: [0.442, 0.728], road: [0.465, 0.725] }, // 5. South-West Cottage
+  { door: [0.558, 0.778], porch: [0.515, 0.790], road: [0.456, 0.795] }, // 6. South-Center Cottage
+  { door: [0.656, 0.642], porch: [0.626, 0.618], road: [0.598, 0.565] }, // 7. East-Central Cottage
+  { door: [0.842, 0.448], porch: [0.818, 0.462], road: [0.790, 0.468] }, // 8. East Blue-Roof Cottage
+  { door: [0.258, 0.282], porch: [0.285, 0.264], road: [0.312, 0.245] }, // 9. North-West River Cottage
+  { door: [0.768, 0.148], porch: [0.802, 0.210], road: [0.836, 0.272] }, // 10. Top-Right Cottage Left
+  { door: [0.878, 0.188], porch: [0.865, 0.220], road: [0.855, 0.235] }  // 11. Top-Right Cottage Right
+];
+
 export class RoadSystem {
-  constructor(width = 1280, height = 860) {
-    this.width = width;
-    this.height = height;
-    this.roadWidth = 52; // Width of the walking road ribbon
-    this.tolerance = 32; // Maximum allowed distance from road centerline
+  constructor(bounds = { x: 0, y: 0, w: 1420, h: 800 }) {
+    this.bounds = bounds;
+    // Tight corridor around road centerline so feet never step onto grass/buildings
+    this.tolerance = Math.max(5, Math.round(bounds.w * 0.0068));
 
-    // Define all road line segments for the 1280x860 expanded village
-    this.segments = [
-      // 1. Entry Bridge & West Main Highway
-      { x1: 60, y1: 480, x2: 240, y2: 480 },
+    const toPx = ([nx, ny]) => ({
+      x: bounds.x + nx * bounds.w,
+      y: bounds.y + ny * bounds.h
+    });
 
-      // 2. West-to-NW Branch
-      { x1: 240, y1: 480, x2: 380, y2: 360 },
-
-      // 3. NW Cottage & Well Path
-      { x1: 380, y1: 360, x2: 370, y2: 190 },
-      { x1: 370, y1: 190, x2: 240, y2: 140 },
-
-      // 4. North Temple Highway
-      { x1: 370, y1: 190, x2: 640, y2: 180 },
-      { x1: 640, y1: 180, x2: 640, y2: 260 },
-      { x1: 640, y1: 180, x2: 860, y2: 140 },
-
-      // 5. West-to-Southwest Branch
-      { x1: 240, y1: 480, x2: 340, y2: 620 },
-      { x1: 340, y1: 620, x2: 350, y2: 740 },
-
-      // 6. Central Pond Loop (North Bank & South Bank)
-      { x1: 380, y1: 360, x2: 640, y2: 300 },
-      { x1: 640, y1: 300, x2: 840, y2: 340 },
-      { x1: 380, y1: 360, x2: 560, y2: 520 },
-      { x1: 560, y1: 520, x2: 840, y2: 510 },
-      { x1: 840, y1: 510, x2: 840, y2: 340 },
-
-      // 7. East Market Promenade & Top-Right Village District
-      { x1: 840, y1: 340, x2: 1020, y2: 140 },
-      { x1: 1020, y1: 140, x2: 1220, y2: 180 },
-      { x1: 1220, y1: 180, x2: 1220, y2: 380 },
-      { x1: 840, y1: 340, x2: 1040, y2: 380 },
-
-      // 8. Southeast Well, Farm & Bottom-Right District
-      { x1: 840, y1: 510, x2: 880, y2: 600 },
-      { x1: 880, y1: 600, x2: 1040, y2: 580 },
-      { x1: 1040, y1: 580, x2: 1220, y2: 680 },
-      { x1: 1220, y1: 680, x2: 1220, y2: 780 },
-      { x1: 880, y1: 600, x2: 800, y2: 780 }
-    ];
-  }
-
-  /**
-   * Draws the orange/yellow dirt roads matching the reference image layout
-   */
-  drawRoads(graphics) {
-    graphics.fillStyle(0xf59e0b, 0.88); // Warm orange/yellow road color
-
-    this.segments.forEach(seg => {
-      graphics.lineStyle(this.roadWidth, 0xf59e0b, 0.88);
-      graphics.lineBetween(seg.x1, seg.y1, seg.x2, seg.y2);
-      graphics.fillCircle(seg.x1, seg.y1, this.roadWidth / 2);
-      graphics.fillCircle(seg.x2, seg.y2, this.roadWidth / 2);
+    this.segments = ROAD_EDGES.map(([a, b]) => {
+      const p1 = toPx(ROAD_NODES[a]);
+      const p2 = toPx(ROAD_NODES[b]);
+      return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
     });
   }
 
   /**
-   * Clamps a position (x, y) to stay strictly ON THE ROAD.
-   * Finds the closest point on any road segment if target is off-road.
+   * Subtle warm cobblestone road guide highlight
    */
-  clampToRoad(x, y) {
+  drawRoadOverlay(graphics) {
+    graphics.clear();
+    this.segments.forEach(seg => {
+      graphics.lineStyle(this.tolerance * 2, 0xf59e0b, 0.05);
+      graphics.lineBetween(seg.x1, seg.y1, seg.x2, seg.y2);
+      graphics.lineStyle(1.2, 0xffb68e, 0.14);
+      graphics.lineBetween(seg.x1, seg.y1, seg.x2, seg.y2);
+    });
+  }
+
+  /**
+   * Clamps a feet position (x, y) strictly onto the road corridor.
+   */
+  clampToRoad(x, y, customTolerance = this.tolerance) {
     let closestDist = Infinity;
     let closestX = x;
     let closestY = y;
@@ -88,18 +162,21 @@ export class RoadSystem {
       }
     }
 
-    // If within tolerance, movement is allowed as is
-    if (closestDist <= this.tolerance) {
+    if (closestDist <= customTolerance) {
       return { x, y };
     }
 
-    // Otherwise, project position onto road edge
+    if (customTolerance > 0 && closestDist > 0) {
+      const ratio = customTolerance / closestDist;
+      return {
+        x: closestX + (x - closestX) * ratio,
+        y: closestY + (y - closestY) * ratio
+      };
+    }
+
     return { x: closestX, y: closestY };
   }
 
-  /**
-   * Calculates the nearest point on a line segment (x1, y1) -> (x2, y2)
-   */
   getClosestPointOnSegment(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -117,21 +194,34 @@ export class RoadSystem {
   }
 
   /**
-   * Returns a random roadside target anywhere across the full connected road network
+   * Returns exact cottage doorway, front porch spot, and roadside call spot.
+   * For levels > 11 villagers, residents share real cottage doors and stand side-by-side on the porch.
    */
-  getRandomRoadTarget(currentX, currentY) {
-    const randomSeg = this.segments[Math.floor(Math.random() * this.segments.length)];
-    const t = Math.random(); // Random position along segment [0, 1]
+  getHouseAssignment(index) {
+    const mb = this.bounds;
+    const spec = HOUSE_DOORS[index % HOUSE_DOORS.length];
+    const unit = Math.floor(index / HOUSE_DOORS.length);
 
-    const rx = randomSeg.x1 + t * (randomSeg.x2 - randomSeg.x1);
-    const ry = randomSeg.y1 + t * (randomSeg.y2 - randomSeg.y1);
+    const doorX = mb.x + spec.door[0] * mb.w;
+    const doorY = mb.y + spec.door[1] * mb.h;
 
-    const sideOffset = (Math.random() > 0.5 ? 1 : -1) * (18 + Math.random() * 12);
-    const angle = Math.atan2(randomSeg.y2 - randomSeg.y1, randomSeg.x2 - randomSeg.x1) + Math.PI / 2;
+    const rawRoadX = mb.x + spec.road[0] * mb.w + (unit === 0 ? 0 : (unit % 2 === 1 ? 14 : -14) * Math.ceil(unit / 2));
+    const rawRoadY = mb.y + spec.road[1] * mb.h;
+    const roadPt = this.clampToRoad(rawRoadX, rawRoadY, 0);
 
-    const targetX = Math.max(80, Math.min(this.width - 80, rx + Math.cos(angle) * sideOffset));
-    const targetY = Math.max(120, Math.min(this.height - 100, ry + Math.sin(angle) * sideOffset));
+    const porchOffset = unit === 0 ? 0 : (unit % 2 === 1 ? 14 : -14) * Math.ceil(unit / 2);
+    const porchX = mb.x + spec.porch[0] * mb.w + porchOffset;
+    const porchY = mb.y + spec.porch[1] * mb.h;
 
-    return { x: targetX, y: targetY };
+    return {
+      doorX,
+      doorY,
+      porchX,
+      porchY,
+      roadX: roadPt.x,
+      roadY: roadPt.y,
+      houseIndex: index % HOUSE_DOORS.length,
+      unitIndex: unit
+    };
   }
 }

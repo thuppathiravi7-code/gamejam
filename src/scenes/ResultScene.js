@@ -1,6 +1,10 @@
 import Phaser from 'phaser';
+import { preloadGameAssets, buildMaskedPortraitTextures, getPortraitKey } from '../utils/assetLoader.js';
+import { createDuskBackdrop, drawRoundedPanel, createPolishedButton, bindResponsiveResize, setupHiDpiCamera } from '../utils/uiHelpers.js';
 import { SoundFX } from '../utils/audioSystem.js';
 import { GameHistoryManager } from '../gameLogic/gameHistory.js';
+import { TRAITS } from '../gameLogic/traits.js';
+import { DUSK_COLORS, DUSK_CSS, DUSK_FONTS } from '../utils/theme.js';
 
 export class ResultScene extends Phaser.Scene {
   constructor() {
@@ -14,159 +18,190 @@ export class ResultScene extends Phaser.Scene {
     this.accusedId = data.accusedId;
     this.scoreGained = data.scoreGained || 0;
     this.totalScore = data.totalScore || 0;
+    this.attemptsRemaining = data.attemptsRemaining !== undefined ? data.attemptsRemaining : 0;
+    this.isResize = Boolean(data.isResize);
+  }
+
+  preload() {
+    preloadGameAssets(this);
   }
 
   create() {
-    const { width, height } = this.scale;
+    const { width, height } = setupHiDpiCamera(this);
 
-    // Real-time Game History Record
-    GameHistoryManager.recordRoundResult({
-      levelNumber: this.levelNumber,
-      success: this.success,
-      scoreGained: this.scoreGained,
-      totalScore: this.totalScore,
-      accusedId: this.accusedId,
-      secretVillain: this.secretVillain
-    });
+    buildMaskedPortraitTextures(this);
+    createDuskBackdrop(this, 0.78);
+    if (!this.isResize) {
+      this.cameras.main.fadeIn(260, 18, 22, 19);
 
-    // Play victory or error sound
-    if (this.success) {
-      SoundFX.playVictory();
-    } else {
-      SoundFX.playError();
+      GameHistoryManager.recordRoundResult({
+        levelNumber: this.levelNumber,
+        success: this.success,
+        scoreGained: this.scoreGained,
+        totalScore: this.totalScore,
+        attemptsRemaining: this.attemptsRemaining,
+        accusedId: this.accusedId,
+        secretVillain: this.secretVillain
+      });
+
+      if (this.success) {
+        SoundFX.playVictory();
+      } else {
+        SoundFX.playError();
+      }
     }
 
-    // Gradient background based on victory or defeat
-    const graphics = this.add.graphics();
-    if (this.success) {
-      graphics.fillGradientStyle(0x064e3b, 0x064e3b, 0x022c22, 0x022c22, 1);
-    } else {
-      graphics.fillGradientStyle(0x7f1d1d, 0x7f1d1d, 0x450a0a, 0x450a0a, 1);
-    }
-    graphics.fillRect(0, 0, width, height);
+    const accentColor = this.success ? DUSK_COLORS.secondary : DUSK_COLORS.tertiary;
+    const titleStr = this.success ? 'INVESTIGATION SOLVED' : 'INVESTIGATION FAILED';
+    const titleColor = this.success ? DUSK_CSS.sageMint : DUSK_CSS.crimsonWash;
 
-    // Outcome Title
-    const titleStr = this.success ? 'INVESTIGATION SUCCESSFUL!' : 'INVESTIGATION FAILED!';
-    const titleColor = this.success ? '#34d399' : '#fca5a5';
+    // Center vertically across any viewport height
+    const blockH = 600;
+    const topY = Math.max(24, Math.round((height - blockH) / 2));
+    const cardW = Math.min(560, width - 32);
 
-    this.add.text(width / 2, 120, titleStr, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '38px',
+    this.add.text(width / 2, topY + 26, titleStr, {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: cardW < 420 ? '28px' : '42px',
       fontWeight: 'bold',
       color: titleColor
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setDepth(12);
 
-    // Subtitle / Badge
     const subStr = this.success
-      ? `You correctly unmasked the Villain of Level ${this.levelNumber}!`
-      : `The culprit escaped! Better luck next investigation.`;
+      ? `You unmasked the culprit behind Chapter ${this.levelNumber}!`
+      : `The culprit slipped into the dusk fog! Review and try again.`;
 
-    this.add.text(width / 2, 180, subStr, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '18px',
-      color: '#e5e7eb'
-    }).setOrigin(0.5);
+    this.add.text(width / 2, topY + 74, subStr, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '15px',
+      color: DUSK_CSS.onPrimaryContainer,
+      align: 'center',
+      wordWrap: { width: cardW }
+    }).setOrigin(0.5).setDepth(12);
 
     // Villain Reveal Card
-    const cardBg = this.add.rectangle(width / 2, 330, 480, 200, 0x111827, 0.9)
-      .setStrokeStyle(3, this.success ? 0x10b981 : 0xef4444);
+    drawRoundedPanel(this, width / 2 - cardW / 2, topY + 114, cardW, 236, {
+      radius: 18,
+      fillColor: DUSK_COLORS.surface,
+      fillAlpha: 0.96,
+      strokeColor: accentColor,
+      strokeWidth: 2,
+      depth: 10
+    });
 
-    const villainHeader = this.add.text(width / 2, 260, 'TRUE VILLAIN REVEALED', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
+    this.add.text(width / 2, topY + 142, 'TRUE CULPRIT REVEALED', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '12px',
       fontWeight: 'bold',
-      color: '#fbbf24'
-    }).setOrigin(0.5);
+      letterSpacing: 2,
+      color: DUSK_CSS.primaryLight
+    }).setOrigin(0.5).setDepth(12);
 
-    const villainIcon = this.add.text(width / 2, 310, '😈', { fontSize: '48px' }).setOrigin(0.5);
+    const parsedNum = parseInt(String(this.secretVillain.id).replace(/\D/g, ''), 10);
+    const villainIdx = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum - 1 : 0;
+    const portraitKey = getPortraitKey(this, villainIdx, 'card');
 
-    const villainName = this.add.text(width / 2, 370, `${this.secretVillain.id}: ${this.secretVillain.name}`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '22px',
+    drawRoundedPanel(this, width / 2 - 48, topY + 164, 96, 96, {
+      radius: 14,
+      fillColor: DUSK_COLORS.surfaceDark,
+      strokeColor: accentColor,
+      strokeWidth: 2,
+      shadow: false,
+      depth: 12
+    });
+    const portrait = this.add.image(width / 2, topY + 212, portraitKey).setDepth(13);
+    portrait.setDisplaySize(88, 88);
+
+    this.add.text(width / 2, topY + 282, `${this.secretVillain.id}: ${this.secretVillain.name}`, {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: '23px',
       fontWeight: 'bold',
-      color: '#ffffff'
-    }).setOrigin(0.5);
+      color: DUSK_CSS.onPrimary
+    }).setOrigin(0.5).setDepth(12);
 
-    const villainQuote = this.add.text(width / 2, 400, `"${this.secretVillain.trait.dialogue}"`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '14px',
-      fontStyle: 'italic',
-      color: '#9ca3af'
-    }).setOrigin(0.5);
+    this.add.text(width / 2, topY + 310, `Disguised as: ${this.secretVillain.trait.icon} ${this.secretVillain.trait.name}`, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '13px',
+      fontWeight: 'bold',
+      color: DUSK_CSS.primaryLight
+    }).setOrigin(0.5).setDepth(12);
+
+    this.add.text(width / 2, topY + 334, `"${TRAITS.VILLAIN.dialogue}"`, {
+      fontFamily: DUSK_FONTS.mono,
+      fontSize: '12.5px',
+      color: DUSK_CSS.muted,
+      wordWrap: { width: cardW - 40 }
+    }).setOrigin(0.5).setDepth(12);
 
     // Score Banner
-    const scoreBg = this.add.rectangle(width / 2, 480, 480, 60, 0x1f2937, 1)
-      .setStrokeStyle(1, 0x374151);
+    drawRoundedPanel(this, width / 2 - cardW / 2, topY + 370, cardW, 60, {
+      radius: 14,
+      fillColor: DUSK_COLORS.surfaceDark,
+      fillAlpha: 0.96,
+      strokeColor: DUSK_COLORS.outline,
+      strokeWidth: 1,
+      depth: 10
+    });
 
-    this.add.text(width / 2 - 120, 480, `Round Points: +${this.scoreGained}`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      color: '#34d399',
+    this.add.text(width / 2 - cardW * 0.24, topY + 400, `Round Points: +${this.scoreGained}`, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '15px',
+      color: DUSK_CSS.sageMint,
       fontWeight: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setDepth(12);
 
-    this.add.text(width / 2 + 120, 480, `Total Score: ${this.totalScore}`, {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      color: '#fbbf24',
+    this.add.text(width / 2 + cardW * 0.24, topY + 400, `Total Score: ${this.totalScore}`, {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '15px',
+      color: DUSK_CSS.primaryLight,
       fontWeight: 'bold'
-    }).setOrigin(0.5);
+    }).setOrigin(0.5).setDepth(12);
 
     // Action Buttons
     if (this.success) {
       const nextLevel = this.levelNumber + 1;
       const hasNext = nextLevel <= 10;
 
-      const primaryBtn = this.add.rectangle(width / 2, 580, 240, 54, 0x10b981, 1)
-        .setInteractive({ useHandCursor: true })
-        .setStrokeStyle(2, 0x6ee7b7);
-
-      const primaryText = this.add.text(width / 2, 580, hasNext ? 'NEXT LEVEL ➔' : 'VICTORY COMPLETE! 🎉', {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '18px',
-        fontWeight: 'bold',
-        color: '#ffffff'
-      }).setOrigin(0.5);
-
-      primaryBtn.on('pointerdown', () => {
-        SoundFX.playClick();
-        if (hasNext) {
-          this.scene.start('VillageScene', { level: nextLevel, score: this.totalScore });
-        } else {
-          this.scene.start('MenuScene');
+      createPolishedButton(
+        this, width / 2, topY + 490, Math.min(280, cardW), 54,
+        hasNext ? 'NEXT CHAPTER ➔' : 'CAMPAIGN COMPLETE 🎉', 'primary',
+        () => {
+          if (hasNext) {
+            this.scene.start('VillageScene', { level: nextLevel, score: this.totalScore });
+          } else {
+            this.scene.start('MenuScene');
+          }
         }
-      });
+      );
+
+      createPolishedButton(
+        this, width / 2, topY + 560, 220, 44,
+        'MAIN MENU 🏠', 'secondary',
+        () => this.scene.start('MenuScene')
+      );
     } else {
-      const retryBtn = this.add.rectangle(width / 2 - 130, 580, 200, 54, 0xef4444, 1)
-        .setInteractive({ useHandCursor: true });
+      const btnW = Math.min(220, Math.floor((cardW - 20) / 2));
+      createPolishedButton(
+        this, width / 2 - btnW / 2 - 8, topY + 496, btnW, 54,
+        'TRY AGAIN 🔄', 'primary',
+        () => this.scene.start('VillageScene', { level: this.levelNumber, score: this.totalScore })
+      );
 
-      this.add.text(width / 2 - 130, 580, 'TRY AGAIN 🔄', {
-        fontFamily: 'Segoe UI, sans-serif',
-        fontSize: '18px',
-        fontWeight: 'bold',
-        color: '#ffffff'
-      }).setOrigin(0.5);
-
-      retryBtn.on('pointerdown', () => {
-        SoundFX.playClick();
-        this.scene.start('VillageScene', { level: this.levelNumber, score: this.totalScore });
-      });
+      createPolishedButton(
+        this, width / 2 + btnW / 2 + 8, topY + 496, btnW, 54,
+        'MAIN MENU 🏠', 'secondary',
+        () => this.scene.start('MenuScene')
+      );
     }
 
-    // Main Menu Button
-    const menuBtnX = this.success ? width / 2 : width / 2 + 130;
-    const menuBtn = this.add.rectangle(menuBtnX, this.success ? 650 : 580, 200, this.success ? 44 : 54, 0x374151, 1)
-      .setInteractive({ useHandCursor: true });
-
-    this.add.text(menuBtnX, this.success ? 650 : 580, 'MAIN MENU 🏠', {
-      fontFamily: 'Segoe UI, sans-serif',
-      fontSize: '16px',
-      color: '#e5e7eb'
-    }).setOrigin(0.5);
-
-    menuBtn.on('pointerdown', () => {
-      SoundFX.playClick();
-      this.scene.start('MenuScene');
-    });
+    bindResponsiveResize(this, () => ({
+      success: this.success,
+      levelNumber: this.levelNumber,
+      secretVillain: this.secretVillain,
+      accusedId: this.accusedId,
+      scoreGained: this.scoreGained,
+      totalScore: this.totalScore,
+      attemptsRemaining: this.attemptsRemaining
+    }));
   }
 }

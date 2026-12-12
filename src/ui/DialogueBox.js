@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { SoundFX } from '../utils/audioSystem.js';
 
 export class DialogueBox extends Phaser.GameObjects.Container {
-  constructor(scene, villager, villagersList, onAccuse, onViewEvidence) {
+  constructor(scene, villager, villagersList, onAccuse, onViewEvidence, onClose = null) {
     const { width, height } = scene.scale;
     super(scene, width / 2, height / 2);
     this.scene = scene;
@@ -14,9 +14,9 @@ export class DialogueBox extends Phaser.GameObjects.Container {
     SoundFX.playTalk();
 
     // Dark backdrop overlay
-    const overlay = scene.add.rectangle(0, 0, width, height, 0x000000, 0.75);
+    const overlay = scene.add.rectangle(0, 0, width, height, 0x000000, 0.75).setInteractive();
 
-    // Box container (600x360 px - Exact Figma Specs)
+    // Box container (600x360 px)
     const boxW = 600;
     const boxH = 360;
     const boxBg = scene.add.rectangle(0, 0, boxW, boxH, 0x1e1b2e, 0.98)
@@ -44,7 +44,7 @@ export class DialogueBox extends Phaser.GameObjects.Container {
     }).setOrigin(0.5);
 
     // Quote
-    const quoteText = scene.add.text(-150, -90, `"${villager.trait.dialogue}"`, {
+    const quoteText = scene.add.text(-150, -95, `"${villager.trait.dialogue}"`, {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '13px',
       fontStyle: 'italic',
@@ -52,37 +52,48 @@ export class DialogueBox extends Phaser.GameObjects.Container {
       wordWrap: { width: 390 }
     });
 
-    // Transmission Memory & Suspicion Rating Meter
-    const recMsg = villager.getPrimaryReceivedMessage() || "Original Sender";
-    const fwdMsg = villager.getPrimaryForwardedMessage() || "(End of transmission line)";
+    // Transmission Memory & Neutral Role Status (no villain spoiler)
+    const hasReceived = villager.receivedMessages.length > 0;
+    const hasForwarded = villager.forwardedMessages.length > 0;
+    const recMsg = hasReceived ? villager.getPrimaryReceivedMessage() : '(Did not receive message)';
+    const fwdMsg = hasForwarded ? villager.getPrimaryForwardedMessage() : '(End of transmission line)';
 
-    const isAltered = (recMsg !== "Original Sender" && recMsg !== fwdMsg);
-    const suspicionText = isAltered
-      ? '🔴 SUSPICION LEVEL: 100% (WORD ALTERED HERE!)'
-      : '🟢 SUSPICION LEVEL: 0% (MESSAGE PASSED INTACT)';
-    const meterColor = isAltered ? 0xef4444 : 0x10b981;
+    let statusText = '⚪ STATUS: NOT REACHED IN NETWORK';
+    let statusColor = 0x64748b;
+    if (hasReceived) {
+      if (villager.receivedMessages[0].senderId === 'SYSTEM' && hasForwarded) {
+        statusText = '📨 ORIGIN NODE — COMPARE RECEIVED VS FORWARDED';
+        statusColor = 0x3b82f6;
+      } else if (!hasForwarded) {
+        statusText = '📭 END OF LINE — DID NOT FORWARD MESSAGE';
+        statusColor = 0x64748b;
+      } else {
+        statusText = '📤 RELAYED MESSAGE — COMPARE TEXT BELOW';
+        statusColor = 0x0ea5e9;
+      }
+    }
 
-    const suspicionBg = scene.add.rectangle(45, -45, 390, 22, 0x0f172a, 1)
-      .setStrokeStyle(1, meterColor);
-    const suspicionFill = scene.add.rectangle(-150 + (isAltered ? 195 : 0), -45, isAltered ? 390 : 0, 18, meterColor, 0.8);
-    const suspicionLabel = scene.add.text(45, -45, suspicionText, {
+    const statusBg = scene.add.rectangle(45, -48, 390, 22, 0x0f172a, 1)
+      .setStrokeStyle(1, statusColor);
+    const statusBar = scene.add.rectangle(45, -48, 386, 18, statusColor, 0.35);
+    const statusLabel = scene.add.text(45, -48, statusText, {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '11px',
       fontWeight: 'bold',
-      color: '#ffffff'
+      color: '#f8fafc'
     }).setOrigin(0.5);
 
     // Message Log Box (#0f172a background)
-    const logBox = scene.add.rectangle(45, 25, 390, 100, 0x0f172a, 0.95)
+    const logBox = scene.add.rectangle(45, 28, 390, 112, 0x0f172a, 0.95)
       .setStrokeStyle(1, 0x334155);
 
-    const logRecHeader = scene.add.text(-140, -15, '📥 Received Message:', {
+    const logRecHeader = scene.add.text(-140, -20, '📥 Received Message:', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '12px',
       fontWeight: 'bold',
       color: '#a6e3a1'
     });
-    const logRecBody = scene.add.text(-140, 2, `"${recMsg}"`, {
+    const logRecBody = scene.add.text(-140, -3, `"${recMsg}"`, {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '12px',
       fontStyle: 'italic',
@@ -90,13 +101,13 @@ export class DialogueBox extends Phaser.GameObjects.Container {
       wordWrap: { width: 370 }
     });
 
-    const logFwdHeader = scene.add.text(-140, 26, '📤 Forwarded Message:', {
+    const logFwdHeader = scene.add.text(-140, 28, '📤 Forwarded Message:', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '12px',
       fontWeight: 'bold',
       color: '#f38ba8'
     });
-    const logFwdBody = scene.add.text(-140, 43, `"${fwdMsg}"`, {
+    const logFwdBody = scene.add.text(-140, 45, `"${fwdMsg}"`, {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '12px',
       fontStyle: 'italic',
@@ -105,11 +116,11 @@ export class DialogueBox extends Phaser.GameObjects.Container {
     });
 
     // Accuse Button (180x44 px Red)
-    const accuseBtn = scene.add.rectangle(-110, 125, 180, 44, 0xdc2626, 1)
+    const accuseBtn = scene.add.rectangle(-110, 128, 180, 44, 0xdc2626, 1)
       .setInteractive({ useHandCursor: true })
       .setStrokeStyle(2, 0xf87171);
 
-    const accuseText = scene.add.text(-110, 125, 'ACCUSE VILLAIN ⚖️', {
+    const accuseText = scene.add.text(-110, 128, 'ACCUSE VILLAIN ⚖️', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '14px',
       fontWeight: 'bold',
@@ -123,11 +134,11 @@ export class DialogueBox extends Phaser.GameObjects.Container {
     });
 
     // All Evidence Button (180x44 px Blue)
-    const viewLogsBtn = scene.add.rectangle(90, 125, 180, 44, 0x2563eb, 1)
+    const viewLogsBtn = scene.add.rectangle(90, 128, 180, 44, 0x2563eb, 1)
       .setInteractive({ useHandCursor: true })
       .setStrokeStyle(2, 0x60a5fa);
 
-    const viewLogsText = scene.add.text(90, 125, 'ALL EVIDENCE 📜', {
+    const viewLogsText = scene.add.text(90, 128, 'ALL EVIDENCE 📜', {
       fontFamily: 'Segoe UI, sans-serif',
       fontSize: '14px',
       fontWeight: 'bold',
@@ -143,17 +154,18 @@ export class DialogueBox extends Phaser.GameObjects.Container {
     // Close Button
     const closeBtn = scene.add.rectangle(260, -145, 32, 32, 0x374151, 1)
       .setInteractive({ useHandCursor: true });
-    scene.add.text(260, -145, '✖', { fontSize: '16px', color: '#ffffff' }).setOrigin(0.5);
+    const closeText = scene.add.text(260, -145, '✖', { fontSize: '16px', color: '#ffffff' }).setOrigin(0.5);
 
     closeBtn.on('pointerdown', () => {
       SoundFX.playClick();
       this.destroy();
+      if (onClose) onClose();
     });
 
     this.add([
       overlay, boxBg, title, avatarBg, avatarImg, traitLabel, quoteText,
-      suspicionBg, suspicionFill, suspicionLabel, logBox, logRecHeader, logRecBody,
-      logFwdHeader, logFwdBody, accuseBtn, accuseText, viewLogsBtn, viewLogsText, closeBtn
+      statusBg, statusBar, statusLabel, logBox, logRecHeader, logRecBody,
+      logFwdHeader, logFwdBody, accuseBtn, accuseText, viewLogsBtn, viewLogsText, closeBtn, closeText
     ]);
   }
 }

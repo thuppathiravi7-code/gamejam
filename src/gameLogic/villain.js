@@ -3,7 +3,7 @@
  * Manages secret villain selection, accusations, and culprit elimination.
  */
 
-import { TRAITS } from './traits.js';
+import { getRandomTrait } from './traits.js';
 
 export class VillainManager {
   constructor() {
@@ -12,7 +12,7 @@ export class VillainManager {
   }
 
   /**
-   * Assigns a new secret villain among eligible villagers
+   * Assigns a new secret villain among eligible villagers without revealing it in their trait
    */
   assignSecretVillain(villagers) {
     const eligible = villagers.filter(v => !this.eliminatedVillains.has(v.id));
@@ -22,16 +22,15 @@ export class VillainManager {
     const chosenIndex = Math.floor(Math.random() * eligible.length);
     const villain = eligible[chosenIndex];
 
-    // Reset all villagers' villain flag first
+    // Reset all villagers' villain flag while keeping normal disguise traits
     villagers.forEach(v => {
-      if (v.isVillain) {
-        v.isVillain = false;
-        v.trait = TRAITS.HONEST;
+      v.isVillain = false;
+      if (!v.trait || v.trait.id === 'villain') {
+        v.trait = getRandomTrait(['villain']);
       }
     });
 
     villain.isVillain = true;
-    villain.trait = TRAITS.VILLAIN;
     this.currentVillainId = villain.id;
 
     return villain;
