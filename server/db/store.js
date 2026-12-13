@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mongoose from "mongoose";
@@ -6,7 +7,9 @@ import { Player } from "../models/Player.js";
 import { GameHistory } from "../models/GameHistory.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const FALLBACK_DIR = path.join(__dirname, "..", "data");
+const FALLBACK_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), "villager-game-data")
+  : path.join(__dirname, "..", "data");
 const FALLBACK_FILE = path.join(FALLBACK_DIR, "fallback-db.json");
 
 let mongoConnected = false;
