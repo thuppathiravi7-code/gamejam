@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "server": "node server/index.js",
     "dev:server": "node --watch server/index.js",
-    "install:server": "npm --prefix server install"
+    "install:server": "npm --prefix server install",
+    "test": "node --test tests/gameLogic.test.js"
   },
   "dependencies": {
     "phaser": "^3.80.0"

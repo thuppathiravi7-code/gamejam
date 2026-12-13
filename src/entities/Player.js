@@ -103,7 +103,7 @@ export class Player extends Phaser.GameObjects.Sprite {
     this.stepTimer += delta;
     if (this.stepTimer > (isSprinting ? 190 : 270)) {
       this.stepTimer = 0;
-      SoundFX.playStep();
+      SoundFX.playStep(isSprinting);
       spawnStepDust(this.scene, this.worldLayer, this.x, this.y);
     }
 

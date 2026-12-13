@@ -432,6 +432,7 @@ export class VillageBuilder {
           .setDisplaySize(hObj.displayW, hObj.displayH)
           .setFlipX(hObj.flipX)
           .setDepth(1000 + hObj.y - 26);
+        hObj.imageObj = bImg;
         worldContainer.add(bImg);
       }
     });
@@ -506,6 +507,7 @@ export class VillageBuilder {
       bakedTexKey,
       plazaCenter,
       headmanPos,
+      placedHouses,
       roadNetwork: {
         segments: roadSegments,
         houseAssignments,
@@ -523,9 +525,14 @@ export class VillageBuilder {
   }
 
   static bakeTerrainTexture(scene, texKey, cfg) {
+    const prevKey = scene.registry?.get('lastBakedTerrainKey');
+    if (prevKey && prevKey !== texKey && scene.textures.exists(prevKey)) {
+      scene.textures.remove(prevKey);
+    }
     if (scene.textures.exists(texKey)) {
       scene.textures.remove(texKey);
     }
+    scene.registry?.set('lastBakedTerrainKey', texKey);
 
     const { wb, riverPoints, riverRocks, plazaCenter, plazaR, bellSqCenter, roadSegments, gardenPaths, placedHouses, trees, props } = cfg;
     const canvasTex = scene.textures.createCanvas(texKey, wb.w, wb.h);
@@ -740,8 +747,13 @@ export class VillageBuilder {
         speed: 42,
         waypoints: [
           { x: nodes.P_W[0], y: nodes.P_W[1], workIcon: '💧' },
+          { x: nodes.P_NW[0], y: nodes.P_NW[1] },
           { x: nodes.P_N[0], y: nodes.P_N[1], workIcon: '🧹' },
-          { x: nodes.P_E[0], y: nodes.P_E[1], workIcon: '💧' }
+          { x: nodes.P_NE[0], y: nodes.P_NE[1] },
+          { x: nodes.P_E[0], y: nodes.P_E[1], workIcon: '💧' },
+          { x: nodes.P_NE[0], y: nodes.P_NE[1] },
+          { x: nodes.P_N[0], y: nodes.P_N[1] },
+          { x: nodes.P_NW[0], y: nodes.P_NW[1] }
         ]
       },
       // Northern belltower caretaker
@@ -832,7 +844,9 @@ export class VillageBuilder {
           speed: 38,
           waypoints: [
             { x: nodes.W_HAMLET_S[0], y: nodes.W_HAMLET_S[1], workIcon: '🌾' },
-            { x: nodes.W_HAMLET_N[0], y: nodes.W_HAMLET_N[1], workIcon: '💧' }
+            { x: nodes.BR1_W[0], y: nodes.BR1_W[1] },
+            { x: nodes.W_HAMLET_N[0], y: nodes.W_HAMLET_N[1], workIcon: '💧' },
+            { x: nodes.BR1_W[0], y: nodes.BR1_W[1] }
           ]
         }
       );

@@ -3,7 +3,7 @@ import { generatePixelAssets } from '../utils/assetGenerator.js';
 import { preloadGameAssets, buildMaskedPortraitTextures } from '../utils/assetLoader.js';
 import { createDuskBackdrop, drawRoundedPanel, createPolishedButton, bindResponsiveResize, setupHiDpiCamera, getViewportSize } from '../utils/uiHelpers.js';
 import { GameHistoryManager } from '../gameLogic/gameHistory.js';
-import { LEVEL_CONFIGS, getHighestUnlockedLevel } from '../gameLogic/levels.js';
+import { LEVEL_CONFIGS, getHighestUnlockedLevel, syncUnlockedLevel } from '../gameLogic/levels.js';
 import { TRANSMISSION_MODES } from '../gameLogic/transmission.js';
 import { backendApi, getStoredUsername, setStoredUsername, saveLocalBestScore } from '../api/backendApi.js';
 import { SoundFX } from '../utils/audioSystem.js';
@@ -27,6 +27,13 @@ export class MenuScene extends Phaser.Scene {
 
     generatePixelAssets(this);
     buildMaskedPortraitTextures(this);
+
+    const startMenuAudio = () => SoundFX.startMusic('menu');
+    this.input.once('pointerdown', startMenuAudio);
+    this.input.keyboard?.once('keydown', startMenuAudio);
+    if (SoundFX.ctx && SoundFX.ctx.state === 'running') {
+      startMenuAudio();
+    }
 
     createDuskBackdrop(this, 0.65);
     if (!this.isResize) {
@@ -242,6 +249,22 @@ export class MenuScene extends Phaser.Scene {
       color: DUSK_CSS.muted
     }).setOrigin(0, 0.5).setDepth(12);
 
+    // Mute toggle pill in top-right status bar
+    const mutePillX = width >= 600 ? width - pad - 210 : width - pad - 20;
+    drawRoundedPanel(this, mutePillX - 20, topY - 18, 40, 36, {
+      radius: 18, fillColor: DUSK_COLORS.surfaceDark, fillAlpha: 0.92, strokeColor: DUSK_COLORS.outline, strokeWidth: 1, shadow: false, depth: 10
+    });
+    const muteHit = this.add.rectangle(mutePillX, topY, 40, 36, 0x000000, 0)
+      .setInteractive({ useHandCursor: true }).setDepth(13);
+    const muteTxt = this.add.text(mutePillX, topY, SoundFX.isMuted() ? '🔇' : '🔊', {
+      fontFamily: DUSK_FONTS.body, fontSize: '15px'
+    }).setOrigin(0.5).setDepth(12);
+    muteHit.on('pointerdown', () => {
+      const next = SoundFX.toggleMute();
+      muteTxt.setText(next ? '🔇' : '🔊');
+      if (!next) SoundFX.playClick();
+    });
+
     if (width >= 600) {
       drawRoundedPanel(this, width - pad - 180, topY - 18, 180, 36, {
         radius: 18,
@@ -278,6 +301,9 @@ export class MenuScene extends Phaser.Scene {
           saveLocalBestScore(p.bestScore);
           const best = Math.max(GameHistoryManager.getHighScore(), p.bestScore);
           this.profileText.setText(`🕵️ ${p.username}  •  🏆 Best: ${best} pts (Edit)`);
+        }
+        if (p && Number.isFinite(p.highestLevel)) {
+          syncUnlockedLevel(p.highestLevel);
         }
       })
       .catch(() => {

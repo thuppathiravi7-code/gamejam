@@ -98,7 +98,24 @@ export class DuskHeader extends Phaser.GameObjects.Container {
     }).setOrigin(0.5);
 
     this.add([this.scoreLabel, this.attemptsLabel]);
-    const rightEdge = width - pad - attW - 8 - scoreW - 8;
+
+    // Compact Mute/Unmute Toggle Pill
+    const muteW = 36;
+    const muteX = width - pad - attW - 8 - scoreW - 8 - muteW / 2;
+    addPill(muteX, topY, muteW, 40, DUSK_COLORS.surface, DUSK_COLORS.outline);
+    const muteHit = scene.add.rectangle(muteX, topY, muteW, 40, 0x000000, 0)
+      .setInteractive({ useHandCursor: true });
+    const muteText = scene.add.text(muteX, topY, SoundFX.isMuted() ? '🔇' : '🔊', {
+      fontFamily: DUSK_FONTS.body, fontSize: '15px'
+    }).setOrigin(0.5);
+    muteHit.on('pointerdown', () => {
+      const next = SoundFX.toggleMute();
+      muteText.setText(next ? '🔇' : '🔊');
+      if (!next) SoundFX.playClick();
+    });
+    this.add([muteHit, muteText]);
+
+    const rightEdge = width - pad - attW - 8 - scoreW - 8 - muteW - 8;
 
     // 3. Center Navigation Tabs (Single Row on >=940px, Second Row on Compact Widths)
     const navY = isCompactWidth ? topY + 46 : topY;

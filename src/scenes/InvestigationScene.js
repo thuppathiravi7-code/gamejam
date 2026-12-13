@@ -328,7 +328,8 @@ export class InvestigationScene extends Phaser.Scene {
           SoundFX.playClick();
           this.selectedVillagerId = v.id;
           cards.forEach(c => drawRow(c.g, c.cy, c.v.id === v.id, safeSet.has(c.v.id)));
-          this.accuseBtn.setDisabled(false);
+          this.accuseBtn.setLabel(isSafe ? '✓ VERIFIED SAFE' : '⚖️ BANISH SUSPECT');
+          this.accuseBtn.setDisabled(isSafe);
         });
 
         cards.push({ g, cy, v });
@@ -362,43 +363,20 @@ export class InvestigationScene extends Phaser.Scene {
     renderSuspectPage();
   }
 
-  handleBanish(accusedId, onRefreshList) {
+  handleBanish(accusedId, _onRefreshList) {
     const st = this.roundState;
-    const res = resolveAccusation(st, accusedId);
-    if (!res.handled) return;
+    const suspect = st.villagers?.find(v => v.id === accusedId);
+    if (!suspect || suspect.isEliminated) return;
 
-    this.selectedVillagerId = null;
-    this.accuseBtn.setDisabled(true);
-    this.header.updateStats();
-
-    if (res.outcome === 'win') {
-      SoundFX.playVictory();
-      this.scene.start('ResultScene', st);
-      return;
-    }
-
-    if (res.outcome === 'lose') {
-      SoundFX.playError();
-      this.scene.start('ResultScene', st);
-      return;
-    }
-
-    onRefreshList();
-    if (res.caughtTraitor) {
-      SoundFX.playVictory();
-      this.showFeedbackModal(
-        'TRAITOR BANISHED!',
-        `${res.suspect.name} was a traitor! (+${res.pts} pts)\nAnother conspirator remains (${st.traitorsRemaining} left)! Return to Village Map for the next dispatch.`,
-        DUSK_COLORS.secondary
-      );
-    } else {
-      SoundFX.playError();
-      this.showFeedbackModal(
-        'INNOCENT BANISHED',
-        `${res.suspect.name} (${res.suspect.trait.name}) was innocent!\nLives remaining: ${'❤️'.repeat(st.lives)}`,
-        DUSK_COLORS.tertiary
-      );
-    }
+    SoundFX.playClick();
+    st.pendingAccuseId = accusedId;
+    this.scene.start('VillageScene', {
+      level: st.levelNumber,
+      score: st.score,
+      attempts: st.lives,
+      routeMode: st.routeMode,
+      resumeRound: st
+    });
   }
 
   showFeedbackModal(titleStr, bodyStr, headerColor = DUSK_COLORS.primaryLight) {

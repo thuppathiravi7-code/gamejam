@@ -1,51 +1,47 @@
-# VILLAGER – Game Jam: Small Beginnings
+# VILLAGER — Dusk Mystery (Team ZENX)
 
-> A Mystery + Logic Puzzle game about how small word changes degrade communication through a village community.
+> A 2D dusk village mystery & cipher-relay simulation built with **JavaScript (Phaser 3 + Vite)** and **Node.js / Express**.
 
 ## 🌟 Game Overview
 
-**Genre:** Mystery, Puzzle, Logical Reasoning, Strategy  
-**Theme Connection:** *Small Beginnings* — A single changed word causes confusion across an entire village.
-
-### **Core Objective:**
-Investigate the message transmission network to identify the one villain responsible for corrupting the sentence.
+- **Team:** **ZENX**
+  - **N. Uday Charan Rudra** — Team Lead & UI / Graphic Game Developer
+  - **K. Gopichand** — Programmer
+  - **K. Eshwar** — 3D Designer
+  - **T. Ravi Kiran** — Graphic Designer
+- **Genre:** Dusk Mystery / Deduction / 2D Village Simulation
+- **Core Objective:** Patrol cobblestone roads, call villagers out from their cottages, assemble a relay route to the **Village Headman**, verify exact-match dispatches, and walk to mark & bomb the hidden traitor before losing all **3 ❤️ Lives**.
 
 ---
 
 ## 🛠️ Technology Stack
 
-- **Engine:** Phaser.js 3.80
-- **Build Tool:** Vite 5
-- **Language:** JavaScript (ES Modules)
-- **Styling:** Custom CSS & Phaser WebGL/Canvas Graphics
+- **Game Engine:** Phaser 3 (`HTML5 Canvas / WebGL`)
+- **Frontend Build:** Vite 5 (`ES Modules`)
+- **Backend & Persistence:** Node.js, Express, MongoDB / Mongoose (with cached local JSON fallback)
+- **Audio:** Procedural Web Audio API (dusk music loop, footsteps, door knocks, UI & explosion SFX)
+- **Testing:** Node built-in test runner (`node --test`)
 
 ---
 
 ## 📁 Project Structure
 
-```
+```text
 game/
-├── public/
-│   └── assets/
+├── public/assets/           # Generated dusk village art, portraits, spritesheets & props
+├── server/                  # Express REST API, Mongoose models & fallback store
 ├── src/
-│   ├── gameLogic/
-│   │   ├── traits.js         # 20 Unique villager traits & personalities
-│   │   ├── villagers.js       # Dynamic villager generation & memory
-│   │   ├── message.js         # Message pool & corruption engine
-│   │   ├── transmission.js    # Graph topologies & cycle-preventing transmission simulator
-│   │   ├── villain.js         # Secret villain selection & elimination
-│   │   ├── scoring.js         # Attempt tracking (3 max), score & hint penalties
-│   │   └── levels.js          # 10 Level configurations (5 to 35 villagers)
-│   ├── scenes/
-│   │   ├── MenuScene.js          # Main Menu & How to Play
-│   │   ├── VillageScene.js       # Village network map & node inspection
-│   │   ├── TransmissionScene.js  # Animated step-by-step transmission
-│   │   ├── InvestigationScene.js # Evidence logs, hints, & accusation UI
-│   │   └── ResultScene.js        # Victory/Defeat screen & villain reveal
-│   └── main.js                # Phaser Game configuration
+│   ├── api/                 # Backend client wrapper
+│   ├── entities/            # Player, VillagerEntity, AnimalEntity, AmbientTownsfolk
+│   ├── gameLogic/           # Levels (1–15+ & Endless), traits, transmission, accusation, scoring
+│   ├── scenes/              # MenuScene, VillageScene, TransmissionScene, InvestigationScene, ResultScene
+│   ├── systems/             # VillageBuilder, RoadSystem, WaterSystem, MovementSystem
+│   ├── ui/                  # DuskHeader, FeatureTour (Level 1 7-step guide)
+│   └── utils/               # audioSystem, assetLoader, characterAnimator, uiHelpers, theme
+├── tests/                   # Automated gameLogic unit tests
 ├── index.html
-├── style.css
 ├── package.json
+├── vite.config.js
 └── README.md
 ```
 
@@ -53,29 +49,30 @@ game/
 
 ## 🚀 Getting Started
 
-### **1. Install Dependencies**
+### 1. Install Dependencies
 ```bash
 npm install
+npm run install:server
 ```
 
-### **2. Run Development Server**
+### 2. Run Backend & Frontend Dev Servers
 ```bash
+npm run server
 npm run dev
 ```
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-### **3. Build for Production**
+### 3. Run Unit Tests & Production Build
 ```bash
+npm test
 npm run build
 ```
 
 ---
 
-## 🎮 Core Game Rules
+## 🎮 Controls
 
-1. Each round starts with an **Original Message** given to the first villager.
-2. The message travels through the network graph.
-3. **EXACTLY ONE villager is the Villain** who deliberately alters the sentence when forwarding.
-4. All other villagers pass on whatever sentence they receive without further changes.
-5. Inspect step-by-step logs to pinpoint the exact moment of sentence corruption.
-6. Make an accusation before running out of attempts (3 hearts max).
+- **`W / A / S / D` or Arrow Keys:** Walk along village cobblestone roads (`Shift` to sprint)
+- **`E` / `CALL OUT`:** Summon a villager from their cottage door and inspect relay links
+- **`K` / `KILL`:** Throw a bomb at a targeted suspect's cottage (traitors are eliminated; innocents are shielded and spared at `−1 ❤️`)
+- **Mouse Wheel / `+` / `−` / `0`:** Zoom in, zoom out, or reset camera

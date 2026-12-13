@@ -10,30 +10,40 @@ const FALLBACK_DIR = path.join(__dirname, "..", "data");
 const FALLBACK_FILE = path.join(FALLBACK_DIR, "fallback-db.json");
 
 let mongoConnected = false;
+let fallbackCache = null;
+let writeQueue = Promise.resolve();
 
 function readFallbackData() {
+  if (fallbackCache) return fallbackCache;
   try {
     if (!fs.existsSync(FALLBACK_FILE)) {
-      return { players: [], history: [] };
+      fallbackCache = { players: [], history: [] };
+      return fallbackCache;
     }
     const raw = fs.readFileSync(FALLBACK_FILE, "utf8");
     const parsed = JSON.parse(raw);
-    return {
+    fallbackCache = {
       players: Array.isArray(parsed.players) ? parsed.players : [],
       history: Array.isArray(parsed.history) ? parsed.history : []
     };
+    return fallbackCache;
   } catch {
-    return { players: [], history: [] };
+    fallbackCache = { players: [], history: [] };
+    return fallbackCache;
   }
 }
 
 function writeFallbackData(data) {
-  try {
-    fs.mkdirSync(FALLBACK_DIR, { recursive: true });
-    fs.writeFileSync(FALLBACK_FILE, JSON.stringify(data, null, 2), "utf8");
-  } catch (err) {
-    console.warn("Could not write fallback store:", err.message);
-  }
+  fallbackCache = data;
+  const serialized = JSON.stringify(data, null, 2);
+  writeQueue = writeQueue
+    .then(async () => {
+      await fs.promises.mkdir(FALLBACK_DIR, { recursive: true });
+      await fs.promises.writeFile(FALLBACK_FILE, serialized, "utf8");
+    })
+    .catch((err) => {
+      console.warn("Could not write fallback store:", err.message);
+    });
 }
 
 export async function connectDatabase(uri) {

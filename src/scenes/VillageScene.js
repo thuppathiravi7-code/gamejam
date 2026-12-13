@@ -29,6 +29,7 @@ import { getStoredUsername } from '../api/backendApi.js';
 import { SoundFX } from '../utils/audioSystem.js';
 import { DUSK_COLORS, DUSK_CSS, DUSK_FONTS } from '../utils/theme.js';
 import { DuskHeader } from '../ui/DuskHeader.js';
+import { FeatureTour } from '../ui/FeatureTour.js';
 
 export class VillageScene extends Phaser.Scene {
   constructor() {
@@ -82,6 +83,13 @@ export class VillageScene extends Phaser.Scene {
     buildMaskedPortraitTextures(this);
     buildAnimatedCharacterSheets(this);
 
+    const startVillageAudio = () => SoundFX.startMusic('village');
+    this.input.once('pointerdown', startVillageAudio);
+    this.input.keyboard?.once('keydown', startVillageAudio);
+    if (SoundFX.ctx && SoundFX.ctx.state === 'running') {
+      startVillageAudio();
+    }
+
     this.cameras.main.setBackgroundColor('#121613');
     if (!this.isResize) {
       this.cameras.main.fadeIn(220, 18, 22, 19);
@@ -101,10 +109,27 @@ export class VillageScene extends Phaser.Scene {
     this.renderMinimap(width, height, pad, headerBottom);
     this.renderMapControlsOverlay(width, height, pad);
     this.renderFloatingInspector(width, height, pad);
+
+    // Defensively resolve any in-flight dispatch if scene restarted mid-flight
+    if (this.roundState.lastDispatch && !this.roundState.lastDispatch.processed) {
+      resolveDispatchOutcome(this.roundState, this.roundState.lastDispatch);
+      this.route = [];
+      this.roundState.activeRoute = [];
+    }
+
     this.refreshMapAndDossier();
+    this.scorchEliminatedHouses();
 
     this.messageInputWrap = null;
+    this.briefingWrap = null;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      if (this.featureTour?.active) {
+        this.featureTour.finish(true);
+      }
+      if (this.briefingWrap) {
+        this.briefingWrap.remove();
+        this.briefingWrap = null;
+      }
       if (this.messageInputWrap) {
         this.messageInputWrap.remove();
         this.messageInputWrap = null;
@@ -112,8 +137,14 @@ export class VillageScene extends Phaser.Scene {
       if (this.input?.keyboard) this.input.keyboard.enabled = true;
     });
 
-    if (!this.isResize && !this.roundState.firstMessageEntered && (this.roundState.clueHistory?.length || 0) === 0) {
+    if (this.roundState.pendingAccuseId) {
+      this.activateKillTarget(this.roundState.pendingAccuseId);
+    } else if (!this.isResize && !this.roundState.firstMessageEntered && (this.roundState.clueHistory?.length || 0) === 0) {
       this.promptCustomSentenceModal(width, height, true);
+    } else if (!this.isResize && !this.roundState.briefingShown) {
+      this.showLevelBriefingModal();
+    } else if (!this.isResize && this.levelNumber === 1 && !this.roundState.tourCompleted) {
+      this.maybeStartLevel1Tour();
     }
 
     bindResponsiveResize(this, () => {
@@ -395,6 +426,8 @@ export class VillageScene extends Phaser.Scene {
     // Inset Message Container
     const msgY = hy + 62;
     const msgH = 34;
+    this.msgBoxRect = { x: hx + 12, y: msgY, w: hw - 24, h: msgH };
+    this.hudStatsRect = { x: hx + 12, y: hy + 4, w: hw - 24, h: 54 };
     glass.fillStyle(0x111513, 0.92);
     glass.fillRoundedRect(hx + 12, msgY, hw - 24, msgH, 9);
     glass.lineStyle(1.1, DUSK_COLORS.secondary, 0.85);
@@ -470,6 +503,7 @@ export class VillageScene extends Phaser.Scene {
       });
       b.textObj.setFontSize('11px');
       b.container.setDepth(2045).setAlpha(0.96);
+      b.rect = { x: curX, y: btnY - 14, w: s.w, h: 28 };
       this.hudButtons[s.key] = b;
       curX += s.w + gap;
     });
@@ -616,19 +650,49 @@ export class VillageScene extends Phaser.Scene {
     padOuter.on('pointerup', () => this.movementSystem.setJoystickVector(0, 0));
     padOuter.on('pointerout', () => this.movementSystem.setJoystickVector(0, 0));
 
-    // Bottom-Center Translucent Call-Out Pill & Micro Controls Strip
+    // Bottom-Center Translucent Call-Out Pill & Contextual Kill Pill
     const actY = height - pad - 24;
     this.mapInspectBtn = createPolishedButton(
       this, width / 2, actY, 148, 36,
       '📣 CALL OUT [E]', 'primary',
       () => {
-        if (!this.isModalOpen && this.nearbyEntity) {
+        if (!this.isModalOpen && !this.isAnimatingDispatch && this.nearbyEntity) {
           this.callAndInspectVillager(this.nearbyEntity);
         }
       }
     );
     this.mapInspectBtn.container.setDepth(2050).setAlpha(0.92);
     this.mapInspectBtn.setDisabled(true);
+    this.mapInspectRect = { x: width / 2 - 74, y: actY - 18, w: 148, h: 36 };
+
+    this.mapKillBtn = createPolishedButton(
+      this, width / 2 + 80, actY, 142, 36,
+      '💣 KILL [K]', 'danger',
+      () => {
+        if (this.isModalOpen || this.isAnimatingDispatch) return;
+        const targetId = this.roundState.pendingAccuseId;
+        if (targetId && this.nearbyEntity?.villagerData?.id === targetId) {
+          this.executeMapKill(targetId);
+        }
+      }
+    );
+    this.mapKillBtn.container.setDepth(2050).setAlpha(0.96).setVisible(false);
+    this.mapKillBtn.setDisabled(true);
+
+    this.killTargetBanner = this.add.text(width / 2, actY - 34, '', {
+      fontFamily: DUSK_FONTS.body,
+      fontSize: '11.5px',
+      fontWeight: 'bold',
+      color: '#FEF08A',
+      backgroundColor: '#3b1518',
+      padding: { x: 10, y: 4 }
+    }).setOrigin(0.5).setDepth(2052).setVisible(false).setInteractive({ useHandCursor: true });
+    this.killTargetBanner.on('pointerdown', () => {
+      if (this.isModalOpen || this.isAnimatingDispatch) return;
+      SoundFX.playClick();
+      this.clearKillTarget();
+      this.showMapToast('Cancelled elimination target.');
+    });
 
     if (width >= 760) {
       this.add.text(pad + 96, height - pad - 14, 'WASD/Arrows: Walk  •  Shift: Sprint  •  [E]: Call Out  •  +/- Wheel: Zoom', {
@@ -643,13 +707,18 @@ export class VillageScene extends Phaser.Scene {
     this.renderZoomControls();
 
     this.input.keyboard.on('keydown', (event) => {
-      if (this.isModalOpen) return;
+      if (this.isModalOpen || this.isAnimatingDispatch) return;
       if (event.key === '+' || event.key === '=') {
         this.setWorldZoom(this.worldZoom + 0.25);
       } else if (event.key === '-' || event.key === '_') {
         this.setWorldZoom(this.worldZoom - 0.25);
       } else if (event.key === '0') {
         this.setWorldZoom(this.defaultWorldZoom);
+      } else if (event.key === 'k' || event.key === 'K') {
+        const targetId = this.roundState.pendingAccuseId;
+        if (targetId && this.nearbyEntity?.villagerData?.id === targetId) {
+          this.executeMapKill(targetId);
+        }
       }
     });
   }
@@ -660,6 +729,7 @@ export class VillageScene extends Phaser.Scene {
     const barH = 28;
     const cx = mr.x + mr.w - barW / 2;
     const cy = mr.y + mr.h + 14 + barH / 2;
+    this.zoomRect = { x: cx - barW / 2, y: cy - barH / 2, w: barW, h: barH };
 
     const pillBg = this.add.graphics().setDepth(2050);
     pillBg.fillStyle(DUSK_COLORS.surfaceDark, 0.78);
@@ -806,13 +876,16 @@ export class VillageScene extends Phaser.Scene {
     this.inspectorCoords = { dx, dy, dw, dh, connListY: dy + 136, maxConnRows: 2 };
 
     // Collapsed floating hint chip when no villager is selected
+    const isClassicMode = this.roundState.routeMode === TRANSMISSION_MODES.N_MINUS_1;
     this.patrolHintBtn = createPolishedButton(
       this, width - pad - 102, height - pad - 24, 204, 34,
-      '★ PING GREEN EXITS', 'secondary',
+      isClassicMode ? '📍 PING NEXT SUGGESTION' : '★ PING GREEN EXITS', 'secondary',
       () => {
-        if (this.isModalOpen) return;
+        if (this.isModalOpen || this.isAnimatingDispatch) return;
         const exitId = (this.roundState.receiverAcceptsFrom || [])[0];
-        const target = this.villagers.find(v => v.id === exitId) || this.villagers.find(v => !v.isEliminated);
+        const target = isClassicMode
+          ? (this.villagers.find(v => !v.isEliminated && !this.route.includes(v.id)) || this.villagers.find(v => !v.isEliminated))
+          : (this.villagers.find(v => v.id === exitId && !v.isEliminated) || this.villagers.find(v => !v.isEliminated));
         if (target) {
           this.pingHouseBeacon(target);
           this.showMapToast(`Pinged ${target.name}'s cottage on corner map — walk road & press [E]!`);
@@ -946,20 +1019,27 @@ export class VillageScene extends Phaser.Scene {
     this.worldContainer.sort('depth');
     this.updateMinimap();
 
+    const targetKillId = this.roundState.pendingAccuseId;
+    const isAtKillTarget = Boolean(targetKillId && closestEntity?.villagerData?.id === targetKillId);
+
     if (closestEntity) {
       const vName = closestEntity.villagerData.name;
       this.talkPrompt.setVisible(true);
 
+      if (isAtKillTarget) {
+        this.talkPrompt.updateAt(this.player.x, this.player.y, `[E] CALL OUT  •  [K] 💣 KILL ${vName.toUpperCase()}`);
+      }
+
       if (closestEntity.state === 'coming_out') {
-        this.talkPrompt.updateAt(this.player.x, this.player.y, `${vName} is coming out...`);
+        if (!isAtKillTarget) this.talkPrompt.updateAt(this.player.x, this.player.y, `${vName} is coming out...`);
         this.mapInspectBtn.setLabel('⏳ COMING...');
         this.mapInspectBtn.setDisabled(true);
       } else if (closestEntity.state === 'outside') {
-        this.talkPrompt.updateAt(this.player.x, this.player.y, `[E] INSPECT ${vName.toUpperCase()}`);
+        if (!isAtKillTarget) this.talkPrompt.updateAt(this.player.x, this.player.y, `[E] INSPECT ${vName.toUpperCase()}`);
         this.mapInspectBtn.setLabel('💬 INSPECT');
         this.mapInspectBtn.setDisabled(false);
       } else {
-        this.talkPrompt.updateAt(this.player.x, this.player.y, `[E] CALL ${vName.toUpperCase()} OUT`);
+        if (!isAtKillTarget) this.talkPrompt.updateAt(this.player.x, this.player.y, `[E] CALL ${vName.toUpperCase()} OUT`);
         this.mapInspectBtn.setLabel('📣 CALL OUT [E]');
         this.mapInspectBtn.setDisabled(false);
       }
@@ -972,11 +1052,26 @@ export class VillageScene extends Phaser.Scene {
       this.mapInspectBtn.setLabel('📣 CALL OUT [E]');
       this.mapInspectBtn.setDisabled(true);
     }
+
+    if (this.mapKillBtn) {
+      if (targetKillId) {
+        this.mapKillBtn.container.setVisible(true);
+        if (isAtKillTarget) {
+          this.mapKillBtn.setLabel('💣 KILL [K]');
+          this.mapKillBtn.setDisabled(false);
+        } else {
+          this.mapKillBtn.setLabel('🎯 GO TO HOME');
+          this.mapKillBtn.setDisabled(true);
+        }
+      } else {
+        this.mapKillBtn.container.setVisible(false);
+      }
+    }
   }
 
   callAndInspectVillager(villagerEntity, autoLinkRoute = false) {
     if (!villagerEntity) return;
-    SoundFX.playTalk();
+    SoundFX.playDoorKnock();
     villagerEntity.callOut(() => {
       this.inspectVillager(villagerEntity.villagerData);
       if (autoLinkRoute) {
@@ -1060,7 +1155,7 @@ export class VillageScene extends Phaser.Scene {
       }
     }
 
-    if (!skipSound) SoundFX.playClick();
+    if (!skipSound) SoundFX.playRouteLink();
     this.route.push(villagerId);
     this.roundState.activeRoute = [...this.route];
     this.selectedVillagerId = villagerId;
@@ -1358,10 +1453,11 @@ export class VillageScene extends Phaser.Scene {
     const isTerminal = res.outcome === 'won' || res.outcome === 'lost';
     const accent = isSuccess ? DUSK_COLORS.secondary : DUSK_COLORS.tertiary;
     const titleCol = isSuccess ? DUSK_CSS.sageMint : DUSK_CSS.crimsonWash;
+    const { headerBottom } = getResponsiveMetrics(width, height);
     const modalW = Math.min(580, width - 32);
-    const modalH = 342;
+    const modalH = Math.min(342, height - headerBottom - 24);
     const mx = width / 2 - modalW / 2;
-    const my = height / 2 - modalH / 2;
+    const my = Math.max(headerBottom + 8, Math.round((height - modalH) / 2));
 
     const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.78)
       .setInteractive().setDepth(10000);
@@ -1420,7 +1516,9 @@ export class VillageScene extends Phaser.Scene {
 
     const diffOrNote = isSuccess
       ? `Generated message & Headman's received message match identically!\n${st.cleanDeliveries}/${st.targetCleanDeliveries} clean dispatches completed — route villagers verified SAFE ✓.`
-      : `Messages do NOT match — Villain inside selected path altered it!\n${describeTextDiff(tx.originalMessage, tx.arrivedMessage)} • Lives left: ${'❤️'.repeat(Math.max(0, st.lives))} (${st.lives}/${st.maxLives})`;
+      : res.outOfSends
+        ? `${describeTextDiff(tx.originalMessage, tx.arrivedMessage)}\nAll dispatches spent! Investigate clues and eliminate the Villain (${st.lives}/${st.maxLives} ❤️ left).`
+        : `Messages do NOT match — Villain inside selected path altered it!\n${describeTextDiff(tx.originalMessage, tx.arrivedMessage)} • Lives left: ${'❤️'.repeat(Math.max(0, st.lives))} (${st.lives}/${st.maxLives})`;
 
     const noteTxt = this.add.text(width / 2, my + 246, diffOrNote, {
       fontFamily: DUSK_FONTS.body,
@@ -1793,7 +1891,7 @@ export class VillageScene extends Phaser.Scene {
         value="${isFirstMessage ? '' : current.replace(/"/g, '&quot;')}"
         placeholder="e.g. Meet near the river bridge at sunset."
         style="width:100%;padding:11px 13px;border-radius:10px;border:1.5px solid #006A63;background:#141517;color:#99EFE5;font-family:'Cutive Mono',monospace;font-size:14px;box-sizing:border-box;margin-bottom:10px;outline:none;" />
-      <div id="vg-msg-err" style="min-height:16px;font-size:11.5px;color:#FFDAD6;margin-bottom:8px;"></div>
+      <div id="vg-msg-err" style="min-height:16px;font-size:11.5px;color:#FFDAD6;margin-bottom:8px;">Tip: Multi-word capitalized sentences give clearest traitor clues.</div>
       <div style="font-size:11px;font-weight:700;color:#FFB68E;margin-bottom:6px;">Or tap a quick suggestion:</div>
       <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:16px;">${chipsHtml}</div>
       <div style="display:flex;gap:10px;justify-content:flex-end;">
@@ -1835,6 +1933,11 @@ export class VillageScene extends Phaser.Scene {
       this.roundState.firstMessageEntered = true;
       closeModal();
       this.refreshMapAndDossier();
+      if (isFirstMessage && !this.roundState.briefingShown) {
+        this.showLevelBriefingModal();
+      } else if (isFirstMessage) {
+        this.maybeStartLevel1Tour();
+      }
     };
 
     card.querySelectorAll('[data-msg-idx]').forEach(btn => {
@@ -1855,6 +1958,11 @@ export class VillageScene extends Phaser.Scene {
       }
       closeModal();
       this.refreshMapAndDossier();
+      if (isFirstMessage && !this.roundState.briefingShown) {
+        this.showLevelBriefingModal();
+      } else if (isFirstMessage) {
+        this.maybeStartLevel1Tour();
+      }
     };
 
     card.querySelector('#vg-msg-submit').onclick = submitMsg;
@@ -1925,38 +2033,640 @@ export class VillageScene extends Phaser.Scene {
       close();
       this.goToInvestigationScene();
     });
-    const killBtn = createPolishedButton(this, mx + modalW - 74, btnY, 120, 34, '⚔️ EXECUTE', 'danger', () => {
+    const killBtn = createPolishedButton(this, mx + modalW - 74, btnY, 128, 34, '💣 TARGET HOME', 'danger', () => {
       close();
-      this.executeMapKill(suspect.id);
+      this.activateKillTarget(suspect.id);
     });
     cancelBtn.container.setDepth(10002);
     cluesBtn.container.setDepth(10002);
     killBtn.container.setDepth(10002);
   }
 
+  activateKillTarget(accusedId) {
+    const suspect = this.villagers.find(v => v.id === accusedId && !v.isEliminated);
+    if (!suspect) return;
+
+    const { width } = getViewportSize(this);
+    this.roundState.pendingAccuseId = accusedId;
+
+    if (this.mapInspectBtn?.container) {
+      this.mapInspectBtn.container.x = width / 2 - 78;
+    }
+    if (this.mapKillBtn?.container) {
+      this.mapKillBtn.container.x = width / 2 + 78;
+      this.mapKillBtn.container.setVisible(true);
+    }
+    if (this.killTargetBanner) {
+      this.killTargetBanner
+        .setText(`🎯 Take Hero to ${suspect.name}'s cottage → press 💣 KILL [K]   (✕ Cancel)`)
+        .setVisible(true);
+    }
+
+    this.pingHouseBeacon(suspect);
+    this.showMapToast(`💣 Walk to ${suspect.name}'s cottage (pinged on corner map), then click 💣 KILL [K]!`);
+  }
+
+  clearKillTarget() {
+    const { width } = getViewportSize(this);
+    this.roundState.pendingAccuseId = null;
+    if (this.mapInspectBtn?.container) {
+      this.mapInspectBtn.container.x = width / 2;
+    }
+    if (this.mapKillBtn?.container) {
+      this.mapKillBtn.container.setVisible(false);
+    }
+    if (this.killTargetBanner) {
+      this.killTargetBanner.setVisible(false);
+    }
+  }
+
   executeMapKill(accusedId) {
+    if (this.isAnimatingDispatch) return;
+    const suspect = this.villagers.find(v => v.id === accusedId);
+    const ve = this.villagerEntities.find(e => e.villagerData.id === accusedId);
+    this.clearKillTarget();
+
+    if (!suspect || suspect.isEliminated || !ve) {
+      this.finalizeAccusationOutcome(accusedId);
+      return;
+    }
+
+    this.isAnimatingDispatch = true;
+    this.showMapToast(`💣 Throwing bomb at ${suspect.name}'s cottage!`);
+    this.throwBombAtCottage(ve, () => {
+      this.finalizeAccusationOutcome(accusedId);
+    });
+  }
+
+  finalizeAccusationOutcome(accusedId) {
     const res = resolveAccusation(this.roundState, accusedId);
+    this.isAnimatingDispatch = false;
     if (!res.handled) return;
 
     this.route = [...(this.roundState.activeRoute || [])];
     this.selectedVillagerId = null;
+    this.refreshMapAndDossier();
 
     if (res.outcome === 'win' || res.outcome === 'lose') {
       if (res.caughtTraitor) SoundFX.playVictory();
       else SoundFX.playError();
-      this.saveNormalizedPlayerPos();
-      this.scene.start('ResultScene', this.roundState);
+      this.showMapToast(
+        res.caughtTraitor
+          ? `💥 ${res.suspect.name} was a TRAITOR! (+${res.pts} pts)`
+          : `🛡️ ${res.suspect.name} is INNOCENT! No lives left.`
+      );
+      this.time.delayedCall(620, () => {
+        this.saveNormalizedPlayerPos();
+        this.scene.start('ResultScene', this.roundState);
+      });
       return;
     }
 
-    this.refreshMapAndDossier();
     if (res.caughtTraitor) {
       SoundFX.playVictory();
-      this.showMapToast(`⚔️ Traitor ${res.suspect.name} eliminated (+${res.pts} pts)! ${this.roundState.traitorsRemaining} traitor(s) remain!`);
+      this.showMapToast(`💥 Traitor ${res.suspect.name} eliminated (+${res.pts} pts)! ${this.roundState.traitorsRemaining} traitor(s) remain!`);
     } else {
       SoundFX.playError();
-      this.showMapToast(`✗ ${res.suspect.name} was innocent! Lives left: ${'❤️'.repeat(this.roundState.lives)}`);
+      this.showMapToast(`🛡️ ${res.suspect.name} is INNOCENT & spared! You lost 1 Life (${'❤️'.repeat(this.roundState.lives)} left).`);
     }
+  }
+
+  findNearestHouseSprite(doorX, doorY) {
+    const houses = this.villageLayout?.placedHouses || [];
+    let best = null;
+    let bestD = Infinity;
+    houses.forEach(h => {
+      const d = Phaser.Math.Distance.Between(doorX, doorY, h.x, h.y);
+      if (d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    });
+    return best;
+  }
+
+  scorchHouseSprite(houseObj, doorX, doorY) {
+    if (houseObj?.imageObj && !houseObj._scorched) {
+      houseObj._scorched = true;
+      houseObj.imageObj.setTint(0x473d38).setAlpha(0.76);
+    }
+    const crater = this.add.ellipse(doorX, doorY - 12, 62, 26, 0x12100f, 0.68)
+      .setStrokeStyle(1.5, 0x78350f, 0.55)
+      .setDepth(26);
+    this.worldContainer.add(crater);
+  }
+
+  scorchEliminatedHouses() {
+    this.villagerEntities.forEach(ve => {
+      if (ve.villagerData.isEliminated) {
+        const house = this.findNearestHouseSprite(ve.doorX, ve.doorY);
+        this.scorchHouseSprite(house, ve.doorX, ve.doorY);
+      }
+    });
+  }
+
+  computeRoadWaypoints(startX, startY, endX, endY) {
+    const segs = this.villageLayout?.roadNetwork?.segments || [];
+    if (!segs.length) return [{ x: endX, y: endY }];
+
+    const keyOf = (x, y) => `${Math.round(x)},${Math.round(y)}`;
+    const adj = new Map();
+    const coords = new Map();
+
+    const addEdge = (ax, ay, bx, by) => {
+      const ka = keyOf(ax, ay);
+      const kb = keyOf(bx, by);
+      coords.set(ka, { x: ax, y: ay });
+      coords.set(kb, { x: bx, y: by });
+      if (!adj.has(ka)) adj.set(ka, []);
+      if (!adj.has(kb)) adj.set(kb, []);
+      if (!adj.get(ka).includes(kb)) adj.get(ka).push(kb);
+      if (!adj.get(kb).includes(ka)) adj.get(kb).push(ka);
+    };
+
+    segs.forEach(s => addEdge(s.x1, s.y1, s.x2, s.y2));
+
+    const nearestNode = (px, py) => {
+      let bestK = null;
+      let bestD = Infinity;
+      coords.forEach((pt, k) => {
+        const d = Phaser.Math.Distance.Between(px, py, pt.x, pt.y);
+        if (d < bestD) {
+          bestD = d;
+          bestK = k;
+        }
+      });
+      return bestK;
+    };
+
+    const startK = nearestNode(startX, startY);
+    const endK = nearestNode(endX, endY);
+    if (!startK || !endK) return [{ x: endX, y: endY }];
+
+    const queue = [[startK]];
+    const seen = new Set([startK]);
+    let foundPath = null;
+
+    while (queue.length > 0) {
+      const path = queue.shift();
+      const tail = path[path.length - 1];
+      if (tail === endK) {
+        foundPath = path;
+        break;
+      }
+      for (const nextK of adj.get(tail) || []) {
+        if (!seen.has(nextK)) {
+          seen.add(nextK);
+          queue.push([...path, nextK]);
+        }
+      }
+    }
+
+    const pts = foundPath ? foundPath.map(k => coords.get(k)) : [];
+    pts.push({ x: endX, y: endY });
+    return pts;
+  }
+
+  walkPlayerAlongWaypoints(waypoints, onArrived) {
+    if (!waypoints.length) {
+      onArrived();
+      return;
+    }
+
+    const walkAnim = `${this.player.sheetKey}_walk`;
+    const idleAnim = `${this.player.sheetKey}_idle`;
+    if (this.player.anims && this.anims.exists(walkAnim)) {
+      this.player.anims.play(walkAnim, true);
+    }
+
+    const stepNext = (idx) => {
+      if (idx >= waypoints.length) {
+        if (this.player.anims && this.anims.exists(idleAnim)) {
+          this.player.anims.play(idleAnim, true);
+        }
+        onArrived();
+        return;
+      }
+      const target = waypoints[idx];
+      const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, target.x, target.y);
+      if (dist < 4) {
+        stepNext(idx + 1);
+        return;
+      }
+
+      if (Math.abs(target.x - this.player.x) > 2) {
+        this.player.facingLeft = target.x < this.player.x;
+        this.player.setFlipX(getSpriteFlipForFacing(this.player.sheetKey, this.player.facingLeft));
+      }
+
+      const duration = Phaser.Math.Clamp((dist / 360) * 1000, 70, 520);
+      this.tweens.add({
+        targets: this.player,
+        x: target.x,
+        y: target.y,
+        duration,
+        ease: 'Linear',
+        onUpdate: () => {
+          this.player.setDepth(1000 + this.player.y);
+          if (this.player.shadow) {
+            this.player.shadow.setPosition(this.player.x, this.player.y).setDepth(999 + this.player.y);
+          }
+          if (this.player.lanternAura) {
+            this.player.lanternAura.setPosition(this.player.x, this.player.y - 20).setDepth(998 + this.player.y);
+          }
+          this.updateCameraFollow();
+          this.updateMinimap();
+        },
+        onComplete: () => stepNext(idx + 1)
+      });
+    };
+
+    stepNext(0);
+  }
+
+  throwBombAtCottage(ve, onDone) {
+    SoundFX.playBombThrow();
+    this.player.facingLeft = ve.doorX < this.player.x;
+    this.player.setFlipX(getSpriteFlipForFacing(this.player.sheetKey, this.player.facingLeft));
+
+    const startX = this.player.x;
+    const startY = this.player.y - 24;
+    const endX = ve.doorX;
+    const endY = ve.doorY - 26;
+
+    const bomb = this.add.text(startX, startY, '💣', { fontSize: '24px' })
+      .setOrigin(0.5)
+      .setDepth(2800);
+    const spark = this.add.circle(startX + 8, startY - 10, 4, 0xfbbf24, 0.95)
+      .setDepth(2801);
+    this.worldContainer.add([bomb, spark]);
+
+    const progress = { t: 0 };
+    this.tweens.add({
+      targets: progress,
+      t: 1,
+      duration: 460,
+      ease: 'Sine.easeInOut',
+      onUpdate: () => {
+        const t = progress.t;
+        const arc = Math.sin(t * Math.PI) * 62;
+        const bx = Phaser.Math.Linear(startX, endX, t);
+        const by = Phaser.Math.Linear(startY, endY, t) - arc;
+        bomb.setPosition(bx, by).setAngle(t * 360);
+        spark.setPosition(bx + 8, by - 10).setScale(0.7 + Math.random() * 0.6);
+      },
+      onComplete: () => {
+        bomb.destroy();
+        spark.destroy();
+        this.triggerHouseBlast(ve, onDone);
+      }
+    });
+  }
+
+  triggerHouseBlast(ve, onDone) {
+    const isTraitor = ve.villagerData.id === this.roundState.villainId;
+    const bx = ve.doorX;
+    const by = ve.doorY - 26;
+    const house = this.findNearestHouseSprite(ve.doorX, ve.doorY);
+
+    if (!isTraitor) {
+      // Innocent villager cannot be killed: protective shield deflects the bomb, player loses 1 life
+      SoundFX.playError();
+      this.cameras.main.shake(180, 0.005);
+
+      if (house?.imageObj) {
+        house.imageObj.setTint(0x99efe5);
+        this.tweens.add({
+          targets: house.imageObj,
+          x: house.imageObj.x + 3,
+          duration: 45,
+          yoyo: true,
+          repeat: 2,
+          onComplete: () => house.imageObj.clearTint()
+        });
+      }
+
+      [0x99efe5, 0x006a63].forEach((col, i) => {
+        const shield = this.add.circle(bx, by, 14 + i * 8, col, 0.45 - i * 0.15)
+          .setStrokeStyle(2.5, 0x99efe5, 0.95)
+          .setDepth(2820 + i);
+        this.worldContainer.add(shield);
+        this.tweens.add({
+          targets: shield,
+          scale: 2.8 + i * 0.7,
+          alpha: 0,
+          duration: 480 + i * 90,
+          ease: 'Cubic.easeOut',
+          onComplete: () => shield.destroy()
+        });
+      });
+
+      const shieldTxt = this.add.text(bx, by - 28, '🛡️ INNOCENT! SPARED (−1 ❤️)', {
+        fontFamily: DUSK_FONTS.display,
+        fontSize: '14px',
+        fontWeight: 'bold',
+        color: '#99EFE5',
+        stroke: '#00504A',
+        strokeThickness: 4
+      }).setOrigin(0.5).setDepth(2960);
+      this.worldContainer.add(shieldTxt);
+      this.tweens.add({
+        targets: shieldTxt,
+        y: shieldTxt.y - 34,
+        alpha: 0,
+        duration: 900,
+        ease: 'Cubic.easeOut',
+        onComplete: () => shieldTxt.destroy()
+      });
+
+      this.time.delayedCall(680, onDone);
+      return;
+    }
+
+    SoundFX.playExplosion();
+    this.cameras.main.shake(320, 0.012);
+
+    if (house?.imageObj) {
+      house.imageObj.setTint(0xffedd5);
+      this.tweens.add({
+        targets: house.imageObj,
+        x: house.imageObj.x + 5,
+        duration: 45,
+        yoyo: true,
+        repeat: 4,
+        onComplete: () => this.scorchHouseSprite(house, ve.doorX, ve.doorY)
+      });
+    } else {
+      this.scorchHouseSprite(null, ve.doorX, ve.doorY);
+    }
+
+    // Fiery shockwave rings
+    [0xffedd5, 0xf97316, 0xdc2626].forEach((col, i) => {
+      const ring = this.add.circle(bx, by, 10 + i * 6, col, 0.78 - i * 0.18)
+        .setStrokeStyle(2.5, 0xfef08a, 0.9)
+        .setDepth(2820 + i);
+      this.worldContainer.add(ring);
+      this.tweens.add({
+        targets: ring,
+        scale: 3.4 + i * 1.1,
+        alpha: 0,
+        duration: 420 + i * 90,
+        ease: 'Cubic.easeOut',
+        onComplete: () => ring.destroy()
+      });
+    });
+
+    // Radial ember & smoke debris
+    for (let i = 0; i < 14; i++) {
+      const ang = (Math.PI * 2 * i) / 14 + Math.random() * 0.3;
+      const dist = 34 + Math.random() * 44;
+      const isSmoke = i % 3 === 0;
+      const p = this.add.circle(
+        bx,
+        by,
+        isSmoke ? 7 + Math.random() * 5 : 3 + Math.random() * 3,
+        isSmoke ? 0x292524 : (i % 2 === 0 ? 0xfbbf24 : 0xef4444),
+        0.92
+      ).setDepth(2830);
+      this.worldContainer.add(p);
+      this.tweens.add({
+        targets: p,
+        x: bx + Math.cos(ang) * dist,
+        y: by + Math.sin(ang) * dist - (isSmoke ? 24 : 6),
+        scale: isSmoke ? 1.8 : 0.3,
+        alpha: 0,
+        duration: isSmoke ? 680 : 440,
+        ease: 'Quad.easeOut',
+        onComplete: () => p.destroy()
+      });
+    }
+
+    // Blast villager sprite away if standing outside
+    if (ve.visible) {
+      this.tweens.add({
+        targets: ve,
+        y: ve.y - 24,
+        alpha: 0,
+        duration: 280
+      });
+    }
+
+    const boomTxt = this.add.text(bx, by - 28, '💥 ELIMINATED!', {
+      fontFamily: DUSK_FONTS.display,
+      fontSize: '15px',
+      fontWeight: 'bold',
+      color: '#FEF08A',
+      stroke: '#7F1D1D',
+      strokeThickness: 4
+    }).setOrigin(0.5).setDepth(2960);
+    this.worldContainer.add(boomTxt);
+    this.tweens.add({
+      targets: boomTxt,
+      y: boomTxt.y - 36,
+      alpha: 0,
+      duration: 850,
+      ease: 'Cubic.easeOut',
+      onComplete: () => boomTxt.destroy()
+    });
+
+    this.time.delayedCall(720, onDone);
+  }
+
+  showLevelBriefingModal() {
+    if (this.briefingWrap) {
+      this.briefingWrap.remove();
+      this.briefingWrap = null;
+    }
+
+    this.isModalOpen = true;
+    if (this.input?.keyboard) this.input.keyboard.enabled = false;
+
+    const st = this.roundState;
+    const esc = (str) => String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+    const activeVillagers = this.villagers.filter(v => !v.isEliminated);
+    const starterSet = new Set(st.senderConnectsTo || []);
+    const exitSet = new Set(st.receiverAcceptsFrom || []);
+    const isClassic = st.routeMode === TRANSMISSION_MODES.N_MINUS_1;
+    const exitNames = activeVillagers
+      .filter(v => exitSet.has(v.id))
+      .map(v => esc(v.name));
+
+    const villagerChipsHtml = activeVillagers.map(v => {
+      const isStarter = starterSet.has(v.id);
+      const isExit = exitSet.has(v.id);
+      const badges = [
+        isStarter ? '<span style="padding:1px 6px;border-radius:999px;background:#3a2810;color:#FFB68E;border:1px solid #D97706;font-size:10px;font-weight:700;">🚩 Starter</span>' : '',
+        isExit ? '<span style="padding:1px 6px;border-radius:999px;background:#0a332f;color:#99EFE5;border:1px solid #006A63;font-size:10px;font-weight:700;">🚪 Exit → 👑</span>' : ''
+      ].filter(Boolean).join(' ');
+
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:9px;background:#18191B;border:1px solid #4e413b;">
+          <div style="min-width:0;">
+            <div style="font-size:12.5px;font-weight:700;color:#FFF1EB;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(v.name)}</div>
+            <div style="font-size:10.5px;color:#c9bcb5;">${esc(v.role || 'Villager')}</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0;">${badges || '<span style="font-size:10px;color:#9ca3af;">Relay</span>'}</div>
+        </div>
+      `;
+    }).join('');
+
+    const symbolsHtml = [
+      ['👑', 'Village Headman', 'Final recipient at the East end. Your message must reach them unchanged.'],
+      ['🚩', 'Starter Villager', 'Can begin a message chain from the village sender side.'],
+      ['🚪', 'Exit (Green Ring)', 'Connects directly to the 👑 Headman to finish a route.'],
+      ['✓', 'SAFE Badge', 'Villager cleared by a previous clean delivery—guaranteed innocent.'],
+      ['❤️', 'Lives (3 Max)', 'Lost if a Traitor is inside your route or if you accuse an innocent.'],
+      ['⚔️', 'Accuse / Clue Log', 'Compare tampered clues and banish the Traitor from the village.']
+    ].map(([icon, label, desc]) => `
+      <div style="display:flex;align-items:flex-start;gap:8px;padding:7px 9px;border-radius:8px;background:#18191B;border:1px solid #3c3430;">
+        <span style="font-size:14px;line-height:1.2;flex-shrink:0;">${icon}</span>
+        <div>
+          <div style="font-size:11.5px;font-weight:700;color:#FFB68E;">${label}</div>
+          <div style="font-size:11px;line-height:1.35;color:#d6ccc6;">${desc}</div>
+        </div>
+      </div>
+    `).join('');
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(12,15,13,0.82);backdrop-filter:blur(5px);z-index:9999;padding:16px;';
+
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#242528;border:2px solid #FFB68E;border-radius:18px;padding:20px 22px;width:min(680px,100%);max-height:88vh;overflow-y:auto;color:#FFFFFF;font-family:"Instrument Sans",sans-serif;box-shadow:0 24px 60px rgba(0,0,0,0.78);';
+
+    card.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+        <span style="font-size:11px;font-weight:700;letter-spacing:1.6px;color:#99EFE5;">CHAPTER ${this.levelNumber} • ${esc(this.levelConfig.name.toUpperCase())}</span>
+        <span style="font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:#141517;border:1px solid #897267;color:#FFB68E;">
+          ${isClassic ? 'Classic N−1' : 'Branching Deduction'} • Min ${st.minHops} Hops • ${st.sendsLeft} Sends • ${'❤️'.repeat(st.lives)}
+        </span>
+      </div>
+      <h3 style="margin:0 0 12px;font-family:Fraunces,serif;font-size:21px;color:#FFB68E;">Level Briefing & Village Symbols</h3>
+
+      <div style="padding:11px 13px;border-radius:11px;background:#141517;border:1.5px solid #006A63;margin-bottom:10px;">
+        <div style="font-size:10.5px;font-weight:700;letter-spacing:1px;color:#99EFE5;margin-bottom:4px;">YOUR DISPATCH MESSAGE (MUST ARRIVE EXACTLY AS WRITTEN)</div>
+        <div style="font-family:'Cutive Mono',monospace;font-size:14px;color:#FFFFFF;word-break:break-word;">"${esc(st.currentMessage)}"</div>
+      </div>
+
+      <div style="padding:10px 13px;border-radius:11px;background:#18191B;border:1px solid #6b584f;margin-bottom:12px;">
+        <div style="font-size:11px;font-weight:700;color:#FFB68E;margin-bottom:3px;">👑 WHO NEEDS TO RECEIVE IT</div>
+        <div style="font-size:12.5px;line-height:1.45;color:#E7DFDA;">
+          <b>Village Headman</b> (East Manor) — Goal: <b>${st.targetCleanDeliveries} clean delivery(s)</b> or banish <b>${st.targetTraitors} traitor(s)</b>.<br/>
+          <span style="font-size:11.5px;color:#99EFE5;">
+            ${isClassic
+              ? 'Any active villager can hand off to the Headman as long as your chain visits N−1 villagers.'
+              : `Accepted Exit Villagers → Headman: <b>${exitNames.join(', ') || 'See green rings on map'}</b>`}
+          </span>
+        </div>
+      </div>
+
+      <div style="font-size:11.5px;font-weight:700;color:#FFB68E;margin-bottom:6px;">🏘️ AVAILABLE VILLAGERS (${activeVillagers.length})</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:7px;margin-bottom:12px;">
+        ${villagerChipsHtml}
+      </div>
+
+      <div style="font-size:11.5px;font-weight:700;color:#FFB68E;margin-bottom:6px;">🧭 SYMBOLS & MEANINGS</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:7px;margin-bottom:16px;">
+        ${symbolsHtml}
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button id="vg-briefing-continue" type="button" style="padding:10px 22px;border-radius:10px;border:1.5px solid #FFB68E;background:#B45309;color:#FFFFFF;cursor:pointer;font-weight:700;font-size:13px;">CONTINUE TO GAME →</button>
+      </div>
+    `;
+
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    this.briefingWrap = wrap;
+
+    const stopEvt = e => e.stopPropagation();
+    ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart', 'keydown', 'keyup', 'keypress'].forEach(ev =>
+      wrap.addEventListener(ev, stopEvt)
+    );
+
+    const onContinue = () => {
+      SoundFX.playClick();
+      if (this.briefingWrap) {
+        this.briefingWrap.remove();
+        this.briefingWrap = null;
+      }
+      this.roundState.briefingShown = true;
+      this.isModalOpen = false;
+      if (this.input?.keyboard) this.input.keyboard.enabled = true;
+      this.maybeStartLevel1Tour();
+    };
+
+    const btn = card.querySelector('#vg-briefing-continue');
+    if (btn) {
+      btn.onclick = onContinue;
+      setTimeout(() => btn.focus(), 40);
+    }
+    wrap.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') onContinue();
+    };
+  }
+
+  maybeStartLevel1Tour() {
+    if (this.levelNumber !== 1 || this.roundState.tourCompleted || this.isModalOpen) return;
+
+    const steps = [
+      {
+        title: 'Secret Dispatch Message',
+        body: 'Why we need it: Deliver this exact sentence to the 👑 Village Headman unchanged. If a Traitor sits in your path, they secretly alter it! Tap ✏️ Edit anytime to test a new phrase.',
+        prefer: 'right',
+        getRect: () => this.msgBoxRect
+      },
+      {
+        title: 'Walk & Call Out [E]',
+        body: 'Why we need it: Walk along village roads (WASD/Arrows or D-Pad) up to any cottage door, then press [E] or click CALL OUT to summon the villager and see who they link to.',
+        prefer: 'above',
+        getRect: () => this.mapInspectRect
+      },
+      {
+        title: 'Full Map & Zoom (− / +)',
+        body: 'Why we need it: Spot the 👑 Headman, green Safe/Exit villagers, and your amber path across the whole village at once. Use − / + or scroll wheel to zoom in or out.',
+        prefer: 'left',
+        getRect: () => ({
+          x: this.minimapRect.x,
+          y: this.minimapRect.y,
+          w: this.minimapRect.w,
+          h: (this.zoomRect.y + this.zoomRect.h) - this.minimapRect.y
+        })
+      },
+      {
+        title: 'Auto-Complete Route (⚡ Auto)',
+        body: 'Why we need it: Need a fast valid path? ⚡ Auto builds a legal chain from your selected starter to a Headman exit so you can test routes quickly or tweak hops with ↩ Undo.',
+        prefer: 'below',
+        getRect: () => this.hudButtons.auto.rect
+      },
+      {
+        title: 'Dispatch Message (🚀 Dispatch)',
+        body: 'Why we need it: Once your route meets the minimum hops and ends at a Headman exit, click 🚀 Dispatch to send the messenger and test if the message arrives intact!',
+        prefer: 'below',
+        getRect: () => this.hudButtons.dispatch.rect
+      },
+      {
+        title: 'Clue Log & Accuse (⚖️ Accuse)',
+        body: 'Why we need it: Tampered dispatches leave clues showing how the text changed. Open ⚖️ Accuse to compare clues, deduce who the Traitor is, and banish them!',
+        prefer: 'below',
+        getRect: () => this.hudButtons.accuse.rect
+      },
+      {
+        title: 'Lives (❤️) & Sends Left',
+        body: 'Why we need it: You have ❤️ 3 Lives and limited Sends. Clean deliveries mark route villagers SAFE ✓; hitting a traitor costs 1 Life. Clear the target deliveries or catch the traitor to win!',
+        prefer: 'right',
+        getRect: () => this.hudStatsRect
+      }
+    ];
+
+    this.featureTour = new FeatureTour(this, steps, () => {
+      this.roundState.tourCompleted = true;
+    });
+    this.featureTour.start();
   }
 
   goToInvestigationScene() {

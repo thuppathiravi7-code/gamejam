@@ -98,6 +98,19 @@ export function markLevelCleared(clearedLevel = 1) {
   }
 }
 
+export function syncUnlockedLevel(serverHighestLevel = 1) {
+  const safeServer = Math.max(1, Number(serverHighestLevel) || 1);
+  const updated = Math.max(getHighestUnlockedLevel(), safeServer);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(UNLOCKED_LEVEL_KEY, String(updated));
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return updated;
+}
+
 export function getLevelConfig(levelNumber = 1) {
   const safeLv = Math.max(1, Number(levelNumber) || 1);
   if (safeLv <= LEVEL_CONFIGS.length) {

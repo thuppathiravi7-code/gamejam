@@ -83,5 +83,10 @@ export function resolveDispatchOutcome(roundState, tx) {
     return { alreadyProcessed: false, outcome: 'lost', livesLeft: 0 };
   }
 
-  return { alreadyProcessed: false, outcome: 'corrupted_continue', livesLeft: roundState.lives };
+  return {
+    alreadyProcessed: false,
+    outcome: 'corrupted_continue',
+    livesLeft: roundState.lives,
+    outOfSends: (roundState.sendsLeft ?? 0) <= 0
+  };
 }

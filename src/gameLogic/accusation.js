@@ -16,15 +16,15 @@ export function resolveAccusation(roundState, accusedId) {
   }
 
   const caughtTraitor = isVillain(roundState.villainId, accusedId);
-  eliminateVillager(villagers, accusedId);
-  bridgeVillagerConnections(villagers, accusedId);
-  roundState.clearedIds.add(accusedId);
-
-  if (Array.isArray(roundState.activeRoute)) {
-    roundState.activeRoute = roundState.activeRoute.filter(id => id !== accusedId);
-  }
 
   if (caughtTraitor) {
+    eliminateVillager(villagers, accusedId);
+    bridgeVillagerConnections(villagers, accusedId);
+    roundState.clearedIds.add(accusedId);
+
+    if (Array.isArray(roundState.activeRoute)) {
+      roundState.activeRoute = roundState.activeRoute.filter(id => id !== accusedId);
+    }
     const pts = calculateVillainCatchScore({ level: roundState.levelNumber });
     roundState.score += pts;
     roundState.levelScore += pts;
@@ -49,9 +49,22 @@ export function resolveAccusation(roundState, accusedId) {
       return { handled: true, outcome: 'win', caughtTraitor: true, suspect, pts, bonus };
     }
 
-    const nextTraitor = respawnVillain(villagers, suspect.trait?.id);
+    // Prefer respawning onto a non-safe suspect; if none remain, reset safe tracking
+    const safeSet = new Set(roundState.safeVillagerIds || []);
+    const nonSafePool = villagers.filter(
+      v => !v.isEliminated && v.trait?.id !== 'honest' && !safeSet.has(v.id)
+    );
+    let nextTraitor = null;
+    if (nonSafePool.length > 0) {
+      nextTraitor = respawnVillain(nonSafePool, suspect.trait?.id);
+      villagers.forEach(v => { v.isVillain = Boolean(nextTraitor && v.id === nextTraitor.id); });
+    } else {
+      roundState.safeVillagerIds = [];
+      nextTraitor = respawnVillain(villagers, suspect.trait?.id);
+    }
     roundState.secretVillain = nextTraitor;
     roundState.villainId = nextTraitor ? nextTraitor.id : null;
+    roundState.sendsLeft = (roundState.sendsLeft || 0) + 1;
 
     if (
       roundState.routeMode === TRANSMISSION_MODES.MIN_HOPS_EXIT &&
@@ -63,29 +76,18 @@ export function resolveAccusation(roundState, accusedId) {
     return { handled: true, outcome: 'continue_traitor', caughtTraitor: true, suspect, pts };
   }
 
-  // Innocent villager eliminated
+  // Innocent villager cannot be killed — stays in village, marked safe, but player loses 1 life
   roundState.innocentsEliminated += 1;
   roundState.lives = Math.max(0, roundState.lives - 1);
   if (roundState.scoreManager) roundState.scoreManager.attemptsRemaining = roundState.lives;
 
-  if (
-    roundState.routeMode === TRANSMISSION_MODES.MIN_HOPS_EXIT &&
-    roundState.receiverAcceptsFrom.includes(accusedId)
-  ) {
-    roundState.receiverAcceptsFrom = rotateExits(villagers, roundState.receiverAcceptsFrom, roundState);
-  }
+  const safeSet = new Set(roundState.safeVillagerIds || []);
+  safeSet.add(accusedId);
+  roundState.safeVillagerIds = [...safeSet];
 
-  const continues = canLevelContinue(villagers, {
-    routeMode: roundState.routeMode,
-    minHops: roundState.minHops,
-    receiverAcceptsFrom: roundState.receiverAcceptsFrom
-  });
-
-  if (roundState.lives <= 0 || !continues) {
+  if (roundState.lives <= 0) {
     roundState.status = 'lost';
-    roundState.endReason = roundState.lives <= 0
-      ? `Lost all ${roundState.maxLives} lives accusing innocent villagers.`
-      : 'Too few villagers remain to form a valid dispatch route.';
+    roundState.endReason = `Lost all ${roundState.maxLives} lives accusing innocent villagers.`;
     return { handled: true, outcome: 'lose', caughtTraitor: false, suspect };
   }
 

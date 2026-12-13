@@ -155,6 +155,7 @@ export function createPolishedButton(scene, x, y, w, h, label, variant = 'primar
 
   hitZone.on('pointerover', () => {
     if (disabled) return;
+    SoundFX.playHover();
     drawState(palette.hover, DUSK_COLORS.primaryLight);
     scene.tweens.add({ targets: container, y: y - 1.5, duration: 100, ease: 'Sine.easeOut' });
   });
@@ -214,6 +215,7 @@ export function bindResponsiveResize(scene, getRestartData) {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       if (!scene.sys || !scene.sys.isActive()) return;
+      if (scene.isAnimatingDispatch || scene.isModalOpen) return;
       lastW = scene.scale.width;
       lastH = scene.scale.height;
       const payload = getRestartData ? getRestartData() : {};
