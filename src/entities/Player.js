@@ -1,30 +1,36 @@
 import Phaser from 'phaser';
 import { SoundFX } from '../utils/audioSystem.js';
 import { DUSK_COLORS } from '../utils/theme.js';
-
-const DIR_INDEX = { down: 0, up: 1, left: 2, right: 3 };
+import { getCharacterSpriteKey } from '../utils/assetLoader.js';
+import { getAnimatedCharacterKey, getSpriteFlipForFacing } from '../utils/characterAnimator.js';
+import { spawnStepDust } from '../utils/characterMotion.js';
 
 export class Player extends Phaser.GameObjects.Sprite {
-  constructor(scene, x, y, textureKey = 'player_hero_sheet', parentContainer = null) {
-    const sheetKey = scene.textures.exists(textureKey) ? textureKey : 'player_hero_down';
-    super(scene, x, y, sheetKey, 0);
+  constructor(scene, x, y, textureKey = 'char_hero', parentContainer = null) {
+    const resolvedKey = getAnimatedCharacterKey(scene, 'hero');
+    super(scene, x, y, resolvedKey, 0);
+
     this.scene = scene;
-    this.sheetKey = sheetKey;
-    this.baseScale = 0.56;
+    this.worldLayer = parentContainer;
+    this.sheetKey = resolvedKey;
+    this.baseScale = resolvedKey.startsWith('charanim_') ? 0.28 : 0.30;
 
-    this.speed = 230;
-    this.sprintSpeed = 340;
+    this.speed = 235;
+    this.sprintSpeed = 345;
 
-    // Origin at the exact bottom of the boots so feet stay strictly on the road
-    this.setOrigin(0.5, 0.88);
+    this.setOrigin(0.5, 0.94);
     this.setScale(this.baseScale);
     this.setDepth(1000 + this.y);
-    this.facing = 'down';
+    this.facing = 'right';
+    this.facingLeft = false;
+    this.setFlipX(getSpriteFlipForFacing(this.sheetKey, this.facingLeft));
     this.stepTimer = 0;
+    this.stridePhase = 0;
+    this.idleClock = 0;
 
-    this.lanternAura = scene.add.circle(x, y - 16, 36, DUSK_COLORS.amberGlow, 0.16)
+    this.lanternAura = scene.add.circle(x, y - 20, 34, DUSK_COLORS.amberGlow, 0.16)
       .setDepth(998 + this.y);
-    this.shadow = scene.add.ellipse(x, y, 24, 9, 0x000000, 0.44)
+    this.shadow = scene.add.ellipse(x, y, 22, 7, 0x000000, 0.44)
       .setDepth(999 + this.y);
 
     if (parentContainer) {
@@ -32,15 +38,22 @@ export class Player extends Phaser.GameObjects.Sprite {
     } else {
       scene.add.existing(this);
     }
+
+    const idleAnim = `${this.sheetKey}_idle`;
+    if (this.anims && scene.anims.exists(idleAnim)) {
+      this.anims.play(idleAnim);
+    }
   }
 
   move(vx, vy, delta = 16, bounds = null, isSprinting = false) {
+    const dtSec = Math.min(delta, 50) / 1000;
+    this.idleClock += dtSec;
+
     const activeSpeed = isSprinting ? this.sprintSpeed : this.speed;
-    const stepDist = (activeSpeed * Math.min(delta, 50)) / 1000;
+    const stepDist = activeSpeed * dtSec;
     let nextX = this.x + vx * stepDist;
     let nextY = this.y + vy * stepDist;
 
-    // Enforce strict road-only movement constraint on feet
     if (this.scene.roadSystem) {
       const clamped = this.scene.roadSystem.clampToRoad(nextX, nextY);
       nextX = clamped.x;
@@ -59,55 +72,69 @@ export class Player extends Phaser.GameObjects.Sprite {
     this.y = nextY;
 
     if (movedDist < 0.15) {
-      this.stop();
+      this.stop(delta);
       return;
     }
 
-    // Face actual movement direction along the road
-    let dir = this.facing;
-    if (Math.abs(movedX) >= Math.abs(movedY)) {
-      dir = movedX < 0 ? 'left' : 'right';
-    } else {
-      dir = movedY < 0 ? 'up' : 'down';
+    if (Math.abs(movedX) > 0.08) {
+      this.facingLeft = movedX < 0;
+      this.facing = this.facingLeft ? 'left' : 'right';
     }
-    this.facing = dir;
+    this.setFlipX(getSpriteFlipForFacing(this.sheetKey, this.facingLeft));
+    this.setOrigin(0.5, 0.94);
+    this.setScale(this.baseScale);
+    this.setRotation(0);
 
-    const animKey = `${this.sheetKey}_walk_${dir}`;
-    if (this.anims && this.scene.anims.exists(animKey)) {
-      this.anims.timeScale = isSprinting ? 1.45 : 1.0;
-      if (!this.anims.isPlaying || this.anims.currentAnim?.key !== animKey) {
-        this.anims.play(animKey);
+    const walkAnim = `${this.sheetKey}_walk`;
+    if (this.anims && this.scene.anims.exists(walkAnim)) {
+      this.anims.timeScale = isSprinting ? 1.48 : 1.05;
+      if (!this.anims.isPlaying || this.anims.currentAnim?.key !== walkAnim) {
+        this.anims.play(walkAnim);
       }
     }
 
+    this.stridePhase += dtSec * (isSprinting ? 19 : 14);
+    if (this.shadow) {
+      const pulse = Math.abs(Math.sin(this.stridePhase));
+      this.shadow.setScale(1 - pulse * 0.18, 1 - pulse * 0.12);
+      this.shadow.setAlpha(0.44 - pulse * 0.12);
+    }
+
     this.stepTimer += delta;
-    if (this.stepTimer > (isSprinting ? 210 : 290)) {
+    if (this.stepTimer > (isSprinting ? 190 : 270)) {
       this.stepTimer = 0;
       SoundFX.playStep();
+      spawnStepDust(this.scene, this.worldLayer, this.x, this.y);
     }
 
     this.syncAttachments();
   }
 
-  stop() {
-    if (this.anims && this.anims.isPlaying) {
-      this.anims.stop();
+  stop(delta = 16) {
+    this.idleClock += Math.min(delta, 50) / 1000;
+    this.setFlipX(getSpriteFlipForFacing(this.sheetKey, this.facingLeft));
+    this.setOrigin(0.5, 0.94);
+    this.setScale(this.baseScale);
+    this.setRotation(0);
+
+    const idleAnim = `${this.sheetKey}_idle`;
+    if (this.anims && this.scene.anims.exists(idleAnim)) {
+      this.anims.timeScale = 1.0;
+      if (!this.anims.isPlaying || this.anims.currentAnim?.key !== idleAnim) {
+        this.anims.play(idleAnim);
+      }
     }
-    const idleFrame = (DIR_INDEX[this.facing] || 0) * 4;
-    if (this.texture && this.texture.has(idleFrame)) {
-      this.setFrame(idleFrame);
+    if (this.shadow) {
+      this.shadow.setScale(1, 1);
+      this.shadow.setAlpha(0.44);
     }
     this.syncAttachments();
   }
 
   syncAttachments() {
     this.setDepth(1000 + this.y);
-    if (this.shadow) {
-      this.shadow.setPosition(this.x, this.y).setDepth(999 + this.y);
-    }
-    if (this.lanternAura) {
-      this.lanternAura.setPosition(this.x, this.y - 16).setDepth(998 + this.y);
-    }
+    if (this.shadow) this.shadow.setPosition(this.x, this.y + 1).setDepth(999 + this.y);
+    if (this.lanternAura) this.lanternAura.setPosition(this.x, this.y - 18).setDepth(998 + this.y);
   }
 
   destroy(fromScene) {

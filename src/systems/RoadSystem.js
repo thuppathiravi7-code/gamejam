@@ -113,21 +113,28 @@ const HOUSE_DOORS = [
 ];
 
 export class RoadSystem {
-  constructor(bounds = { x: 0, y: 0, w: 1420, h: 800 }) {
+  constructor(bounds = { x: 0, y: 0, w: 1420, h: 800 }, dynamicNetwork = null) {
     this.bounds = bounds;
-    // Tight corridor around road centerline so feet never step onto grass/buildings
-    this.tolerance = Math.max(5, Math.round(bounds.w * 0.0068));
+    this.dynamicAssignments = dynamicNetwork?.houseAssignments || null;
 
-    const toPx = ([nx, ny]) => ({
-      x: bounds.x + nx * bounds.w,
-      y: bounds.y + ny * bounds.h
-    });
+    if (dynamicNetwork?.segments) {
+      this.tolerance = dynamicNetwork.corridorHalfWidth || Math.max(10, Math.round(bounds.w * 0.008));
+      this.segments = dynamicNetwork.segments;
+    } else {
+      // Tight corridor around road centerline so feet never step onto grass/buildings
+      this.tolerance = Math.max(5, Math.round(bounds.w * 0.0068));
 
-    this.segments = ROAD_EDGES.map(([a, b]) => {
-      const p1 = toPx(ROAD_NODES[a]);
-      const p2 = toPx(ROAD_NODES[b]);
-      return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
-    });
+      const toPx = ([nx, ny]) => ({
+        x: bounds.x + nx * bounds.w,
+        y: bounds.y + ny * bounds.h
+      });
+
+      this.segments = ROAD_EDGES.map(([a, b]) => {
+        const p1 = toPx(ROAD_NODES[a]);
+        const p2 = toPx(ROAD_NODES[b]);
+        return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+      });
+    }
   }
 
   /**
@@ -198,6 +205,21 @@ export class RoadSystem {
    * For levels > 11 villagers, residents share real cottage doors and stand side-by-side on the porch.
    */
   getHouseAssignment(index) {
+    if (this.dynamicAssignments && this.dynamicAssignments.length > 0) {
+      const base = this.dynamicAssignments[index % this.dynamicAssignments.length];
+      const unit = Math.floor(index / this.dynamicAssignments.length);
+      if (unit === 0) return base;
+      const offset = (unit % 2 === 1 ? 16 : -16) * Math.ceil(unit / 2);
+      const roadPt = this.clampToRoad(base.roadX + offset, base.roadY, 0);
+      return {
+        ...base,
+        porchX: base.porchX + offset,
+        roadX: roadPt.x,
+        roadY: roadPt.y,
+        unitIndex: unit
+      };
+    }
+
     const mb = this.bounds;
     const spec = HOUSE_DOORS[index % HOUSE_DOORS.length];
     const unit = Math.floor(index / HOUSE_DOORS.length);

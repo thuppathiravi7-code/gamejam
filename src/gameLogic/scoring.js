@@ -1,69 +1,78 @@
 /**
- * SCORING & GAME ATTEMPTS MANAGER
- * Calculates scores, tracks attempts remaining (max 3), bonus points, and hint penalties.
+ * Backend-Aligned Scoring Rules (mirrors Villager-Game server stats)
  */
+const BASE_CLEAN_POINTS = 150;
+const CLEAN_LEVEL_BONUS = 30;
+const REMAINING_SEND_MULTIPLIER = 20;
+const EXTRA_HOP_BONUS = 15;
+
+const BASE_VILLAIN_POINTS = 200;
+const VILLAIN_LEVEL_BONUS = 35;
+
+const CLEAR_SEND_BONUS = 40;
+const CLEAR_LIFE_BONUS = 50;
+const CLEAR_LEVEL_BONUS = 50;
+
+export function calculateCleanDeliveryScore({ level = 1, sendsLeft = 0, hopCount = 1 } = {}) {
+  const safeLevel = Math.max(1, Number(level) || 1);
+  const safeSends = Math.max(0, Number(sendsLeft) || 0);
+  const safeHops = Math.max(1, Number(hopCount) || 1);
+
+  return (
+    BASE_CLEAN_POINTS +
+    (safeLevel - 1) * CLEAN_LEVEL_BONUS +
+    safeSends * REMAINING_SEND_MULTIPLIER +
+    (safeHops - 1) * EXTRA_HOP_BONUS
+  );
+}
+
+export function calculateVillainCatchScore({ level = 1 } = {}) {
+  const safeLevel = Math.max(1, Number(level) || 1);
+  return BASE_VILLAIN_POINTS + (safeLevel - 1) * VILLAIN_LEVEL_BONUS;
+}
+
+export function calculateLevelClearBonus({ level = 1, sendsLeft = 0, livesLeft = 0 } = {}) {
+  const safeLevel = Math.max(1, Number(level) || 1);
+  const safeSends = Math.max(0, Number(sendsLeft) || 0);
+  const safeLives = Math.max(0, Number(livesLeft) || 0);
+
+  return (
+    safeSends * CLEAR_SEND_BONUS +
+    safeLives * CLEAR_LIFE_BONUS +
+    safeLevel * CLEAR_LEVEL_BONUS
+  );
+}
+
+export function calculateAccuracy({ villainsCaught = 0, innocentsEliminated = 0 } = {}) {
+  const total = Math.max(0, villainsCaught) + Math.max(0, innocentsEliminated);
+  if (total === 0) return 100;
+  return Math.round((villainsCaught / total) * 100);
+}
 
 export class ScoreManager {
-  constructor(maxAttempts = 3) {
-    this.maxAttempts = maxAttempts;
-    this.attemptsRemaining = maxAttempts;
-    this.totalScore = 0;
-    this.currentStreak = 0;
-    this.hintsUsed = 0;
-    this.roundStartTime = 0;
-  }
-
-  startRound() {
-    this.attemptsRemaining = this.maxAttempts;
+  constructor(initialLives = 3, initialScore = 0) {
+    this.totalScore = initialScore;
+    this.levelScore = 0;
+    this.attemptsRemaining = initialLives;
+    this.wrongAccusations = 0;
     this.roundStartTime = Date.now();
   }
 
-  useHint() {
-    this.hintsUsed++;
+  startRound() {
+    this.roundStartTime = Date.now();
+  }
+
+  deductWrongAttempt() {
+    this.attemptsRemaining = Math.max(0, this.attemptsRemaining - 1);
+    this.wrongAccusations += 1;
     this.totalScore = Math.max(0, this.totalScore - 50);
+    return this.attemptsRemaining;
   }
 
-  /**
-   * Evaluates an accusation attempt
-   * @returns {Object} result: { success, scoreGained, penalty, gameOver }
-   */
-  registerAttempt(isCorrect, levelIndex = 0) {
-    if (isCorrect) {
-      const timeTakenSec = Math.max(1, Math.floor((Date.now() - this.roundStartTime) / 1000));
-      const speedBonus = Math.max(0, 300 - timeTakenSec * 5);
-      const attemptMultiplier = this.attemptsRemaining; // 3x for 1st try, 2x for 2nd try, 1x for 3rd try
-      const basePoints = 500 + (levelIndex + 1) * 100;
-
-      const roundScore = Math.round((basePoints + speedBonus) * (attemptMultiplier / 3));
-      this.totalScore += roundScore;
-      this.currentStreak++;
-
-      return {
-        success: true,
-        scoreGained: roundScore,
-        attemptsRemaining: this.attemptsRemaining,
-        gameOver: false
-      };
-    } else {
-      this.attemptsRemaining--;
-      this.currentStreak = 0;
-      const penalty = 150;
-      this.totalScore = Math.max(0, this.totalScore - penalty);
-
-      return {
-        success: false,
-        scoreGained: 0,
-        penalty,
-        attemptsRemaining: this.attemptsRemaining,
-        gameOver: this.attemptsRemaining <= 0
-      };
-    }
-  }
-
-  reset() {
-    this.attemptsRemaining = this.maxAttempts;
-    this.totalScore = 0;
-    this.currentStreak = 0;
-    this.hintsUsed = 0;
+  calculateWinScore(levelNumber) {
+    const pts = calculateVillainCatchScore({ level: levelNumber });
+    this.totalScore += pts;
+    this.levelScore += pts;
+    return pts;
   }
 }

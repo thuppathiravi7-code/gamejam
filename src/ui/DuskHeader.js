@@ -23,11 +23,11 @@ export class DuskHeader extends Phaser.GameObjects.Container {
 
     const addPill = (cx, cy, w, h, fill, stroke, radius = 12) => {
       const g = scene.add.graphics();
-      g.fillStyle(0x000000, 0.4);
-      g.fillRoundedRect(cx - w / 2, cy - h / 2 + 3, w, h, radius);
-      g.fillStyle(fill, 0.96);
+      g.fillStyle(0x000000, 0.28);
+      g.fillRoundedRect(cx - w / 2, cy - h / 2 + 2, w, h, radius);
+      g.fillStyle(fill, 0.78);
       g.fillRoundedRect(cx - w / 2, cy - h / 2, w, h, radius);
-      g.lineStyle(1, stroke, 1);
+      g.lineStyle(1, stroke, 0.85);
       g.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, radius);
       this.add(g);
       return g;
@@ -61,9 +61,10 @@ export class DuskHeader extends Phaser.GameObjects.Container {
     if (showShortLevel) {
       const levelW = showFullLevel ? 204 : 108;
       const levelX = leftEdge + levelW / 2;
+      const modeTag = roundState.routeMode === 'n_minus_1' ? 'N−1' : 'BRANCH';
       const levelStr = showFullLevel
-        ? `LEVEL ${levelCfg.level} • ${levelCfg.name.toUpperCase()}`
-        : `CH. ${levelCfg.level} (${levelCfg.villagerCount})`;
+        ? `LV ${levelCfg.level} • ${levelCfg.name.toUpperCase()} (${modeTag})`
+        : `CH.${levelCfg.level} (${levelCfg.villagerCount})`;
       addPill(levelX, topY, levelW, 40, DUSK_COLORS.surface, DUSK_COLORS.outline);
       const levelText = scene.add.text(levelX, topY, levelStr, {
         fontFamily: DUSK_FONTS.body,
@@ -178,18 +179,21 @@ export class DuskHeader extends Phaser.GameObjects.Container {
 
   updateStats() {
     const sm = this.roundState.scoreManager;
-    const score = sm ? sm.totalScore : 0;
-    const rem = sm ? Math.max(0, sm.attemptsRemaining) : 3;
+    const score = this.roundState.score !== undefined ? this.roundState.score : (sm ? sm.totalScore : 0);
+    const lives = this.roundState.lives !== undefined ? Math.max(0, this.roundState.lives) : (sm ? Math.max(0, sm.attemptsRemaining) : 3);
+    const maxLives = this.roundState.maxLives || 3;
+    const sends = this.roundState.sendsLeft !== undefined ? Math.max(0, this.roundState.sendsLeft) : null;
     this.scoreLabel.setText(`🏆 ${score} pts`);
-    this.attemptsLabel.setText(`⚠ ${rem}/3 Tries`);
+    this.attemptsLabel.setText(sends !== null ? `❤ ${lives}/${maxLives} • ✉ ${sends}` : `⚠ ${lives}/${maxLives} Tries`);
   }
 
   navigateToTab(tabId) {
     if (tabId === 'village') {
       this.scene.scene.start('VillageScene', {
         level: this.roundState.levelNumber,
-        score: this.roundState.scoreManager.totalScore,
-        attempts: this.roundState.scoreManager.attemptsRemaining,
+        score: this.roundState.score ?? (this.roundState.scoreManager?.totalScore || 0),
+        attempts: this.roundState.lives ?? (this.roundState.scoreManager?.attemptsRemaining ?? 3),
+        routeMode: this.roundState.routeMode,
         resumeRound: this.roundState
       });
     } else if (tabId === 'transmission') {
@@ -261,7 +265,7 @@ export class DuskHeader extends Phaser.GameObjects.Container {
         color: isCurrent ? DUSK_CSS.onPrimary : DUSK_CSS.primaryLight
       }).setOrigin(0, 0.5).setDepth(10003);
 
-      const modeLabel = cfg.mode.replace(/_/g, ' ').toUpperCase();
+      const modeLabel = (this.roundState.routeMode || cfg.mode).replace(/_/g, ' ').toUpperCase();
       const line2 = this.addTextLine(cx - colW / 2 + 14, cy + 11, `${cfg.villagerCount} Villagers • ${cfg.difficulty} • ${modeLabel}`);
 
       hit.on('pointerdown', () => {
@@ -269,7 +273,8 @@ export class DuskHeader extends Phaser.GameObjects.Container {
         closeAll();
         this.scene.scene.start('VillageScene', {
           level: cfg.level,
-          score: this.roundState.scoreManager ? this.roundState.scoreManager.totalScore : 0
+          score: this.roundState.score ?? (this.roundState.scoreManager ? this.roundState.scoreManager.totalScore : 0),
+          routeMode: this.roundState.routeMode
         });
       });
 

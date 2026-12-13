@@ -1,4 +1,7 @@
 import Phaser from 'phaser';
+import { resolveAccusation } from '../gameLogic/accusation.js';
+import { TRANSMISSION_MODES } from '../gameLogic/transmission.js';
+import { describeTextDiff } from '../gameLogic/traits.js';
 import { preloadGameAssets, buildMaskedPortraitTextures, getPortraitKey } from '../utils/assetLoader.js';
 import { createDuskBackdrop, drawRoundedPanel, createPolishedButton, getResponsiveMetrics, bindResponsiveResize, setupHiDpiCamera, getViewportSize } from '../utils/uiHelpers.js';
 import { SoundFX } from '../utils/audioSystem.js';
@@ -14,17 +17,12 @@ export class InvestigationScene extends Phaser.Scene {
     this.roundState = data;
     this.levelNumber = data.levelNumber;
     this.villagers = data.villagers;
-    this.network = data.network;
-    this.simulationResult = data.simulationResult;
-    this.secretVillain = data.secretVillain;
-    this.scoreManager = data.scoreManager;
-    this.clearedIds = data.clearedIds || new Set();
     this.isResize = Boolean(data.isResize);
     this.selectedVillagerId = null;
-    this.logPage = 0;
+    this.clueIndex = 0;
     this.villagerPage = 0;
-    this.logCardsGroup = [];
-    this.villagerButtonsGroup = [];
+    this.filterMode = 'clue'; // 'clue' | 'all'
+    this.suspectGroup = [];
   }
 
   preload() {
@@ -54,19 +52,19 @@ export class InvestigationScene extends Phaser.Scene {
     let accuseRect;
     if (width >= 900) {
       const gap = 16;
-      const accuseW = Math.round(Phaser.Math.Clamp(width * 0.36, 380, 520));
+      const accuseW = Math.round(Phaser.Math.Clamp(width * 0.39, 400, 540));
       const logsW = width - pad * 2 - accuseW - gap;
       logsRect = { x: pad, y: contentTop, w: logsW, h: contentH };
       accuseRect = { x: pad + logsW + gap, y: contentTop, w: accuseW, h: contentH };
     } else {
       const gap = 12;
-      const logsH = Math.round((contentH - gap) * 0.50);
+      const logsH = Math.round((contentH - gap) * 0.48);
       const accH = contentH - gap - logsH;
       logsRect = { x: pad, y: contentTop, w: width - pad * 2, h: logsH };
       accuseRect = { x: pad, y: contentTop + logsH + gap, w: width - pad * 2, h: accH };
     }
 
-    this.renderTransmissionLogs(logsRect);
+    this.renderClueLogPanel(logsRect);
     this.renderAccusationPanel(accuseRect);
 
     bindResponsiveResize(this, () => this.roundState);
@@ -83,32 +81,32 @@ export class InvestigationScene extends Phaser.Scene {
       depth: 10
     });
 
-    const orig = this.simulationResult ? this.simulationResult.originalMessage : 'N/A';
-    const logs = (this.simulationResult && this.simulationResult.transmissionLogs) || [];
-    const finalLog = logs[logs.length - 1];
-    const finalMsgStr = finalLog ? finalLog.forwardedText : orig;
+    const latestClue = this.roundState.clueHistory?.[0];
+    const orig = latestClue ? latestClue.originalMessage : this.roundState.currentMessage;
+    const recv = latestClue ? latestClue.receivedMessage : '(Dispatch a route first)';
     const halfW = Math.floor(stripW / 2 - 28);
 
-    this.add.text(pad + 18, sy, `ORIGINAL: "${orig}"`, {
+    this.add.text(pad + 18, sy, `LATEST SENT: "${orig}"`, {
       fontFamily: DUSK_FONTS.mono,
       fontSize: '12px',
       color: DUSK_CSS.sageMint,
       wordWrap: { width: halfW }
     }).setOrigin(0, 0.5).setDepth(12);
 
-    this.add.text(width - pad - 18, sy, `FINAL: "${finalMsgStr}"`, {
+    this.add.text(width - pad - 18, sy, `ARRIVED: "${recv}"`, {
       fontFamily: DUSK_FONTS.mono,
       fontSize: '12px',
-      color: DUSK_CSS.crimsonWash,
+      color: latestClue?.corrupted ? DUSK_CSS.crimsonWash : DUSK_CSS.onPrimaryContainer,
       align: 'right',
       wordWrap: { width: halfW }
     }).setOrigin(1, 0.5).setDepth(12);
   }
 
-  renderTransmissionLogs(rect) {
-    const { x: panelX, y: panelY, w: panelW, h: panelH } = rect;
+  renderClueLogPanel(rect) {
+    const { x: px, y: py, w: pw, h: ph } = rect;
+    const clues = this.roundState.clueHistory || [];
 
-    drawRoundedPanel(this, panelX, panelY, panelW, panelH, {
+    drawRoundedPanel(this, px, py, pw, ph, {
       radius: 16,
       fillColor: DUSK_COLORS.surface,
       fillAlpha: 0.94,
@@ -116,118 +114,111 @@ export class InvestigationScene extends Phaser.Scene {
       depth: 10
     });
 
-    this.add.text(panelX + 20, panelY + 16, 'Transmission Evidence History', {
+    this.add.text(px + 20, py + 16, `Dispatch Clue Log (${clues.length})`, {
       fontFamily: DUSK_FONTS.display,
-      fontSize: panelW < 540 ? '17px' : '20px',
+      fontSize: pw < 540 ? '17px' : '21px',
       fontWeight: 'bold',
       color: DUSK_CSS.primaryLight
     }).setDepth(12);
 
-    if (panelW >= 480) {
-      this.add.text(panelX + panelW - 20, panelY + 20, 'Compare In vs Out at every hop', {
-        fontFamily: DUSK_FONTS.body,
-        fontSize: '11.5px',
-        color: DUSK_CSS.muted
-      }).setOrigin(1, 0).setDepth(12);
-    }
+    this.clueContentGroup = [];
+    const renderClue = () => {
+      this.clueContentGroup.forEach(el => el.destroy());
+      this.clueContentGroup = [];
 
-    const logs = (this.simulationResult && this.simulationResult.transmissionLogs) || [];
-    const rowStep = 86;
-    const pageSize = Math.max(2, Math.floor((panelH - 110) / rowStep));
-    const totalPages = Math.max(1, Math.ceil(logs.length / pageSize));
-
-    this.logPageLabel = this.add.text(panelX + panelW / 2, panelY + panelH - 26, '', {
-      fontFamily: DUSK_FONTS.body,
-      fontSize: '12.5px',
-      fontWeight: 'bold',
-      color: DUSK_CSS.onPrimaryContainer
-    }).setOrigin(0.5).setDepth(12);
-
-    const prevBtn = createPolishedButton(
-      this, panelX + panelW / 2 - 125, panelY + panelH - 26, 92, 28,
-      '◀ PREV', 'secondary',
-      () => {
-        if (this.logPage > 0) {
-          this.logPage--;
-          renderLogPage();
-        }
+      const clue = clues[this.clueIndex];
+      if (!clue) {
+        const empty = this.add.text(px + pw / 2, py + ph / 2, 'No dispatches sent yet.\nWalk to houses on the Village Map and dispatch a route!', {
+          fontFamily: DUSK_FONTS.body, fontSize: '14px', color: DUSK_CSS.muted, align: 'center', wordWrap: { width: pw - 48 }
+        }).setOrigin(0.5).setDepth(12);
+        this.clueContentGroup.push(empty);
+        return;
       }
-    );
 
-    const nextBtn = createPolishedButton(
-      this, panelX + panelW / 2 + 125, panelY + panelH - 26, 92, 28,
-      'NEXT ▶', 'secondary',
-      () => {
-        if (this.logPage < totalPages - 1) {
-          this.logPage++;
-          renderLogPage();
-        }
-      }
-    );
+      const statusCol = clue.corrupted ? DUSK_CSS.crimsonWash : DUSK_CSS.sageMint;
+      const head = this.add.text(px + 20, py + 54, `Send #${clue.sendNumber}  •  ${clue.corrupted ? '⚠ CORRUPTED BY TRAITOR' : '✓ CLEAN ARRIVAL'}`, {
+        fontFamily: DUSK_FONTS.body, fontSize: '15px', fontWeight: 'bold', color: statusCol
+      }).setDepth(12);
 
-    const renderLogPage = () => {
-      this.logCardsGroup.forEach(el => el.destroy());
-      this.logCardsGroup = [];
+      const routeLine = this.add.text(px + 20, py + 82, `Route (${clue.route.length}): ${clue.routeNames.join(' → ')}`, {
+        fontFamily: DUSK_FONTS.body, fontSize: '12px', color: DUSK_CSS.onPrimaryContainer, wordWrap: { width: pw - 40 }
+      }).setDepth(12);
 
-      const startIdx = this.logPage * pageSize;
-      const slice = logs.slice(startIdx, startIdx + pageSize);
-      let startY = panelY + 52;
-
-      slice.forEach((log) => {
-        const cardBg = drawRoundedPanel(this, panelX + 16, startY, panelW - 32, 76, {
-          radius: 10,
-          fillColor: DUSK_COLORS.surfaceDark,
-          fillAlpha: 0.95,
-          strokeColor: DUSK_COLORS.outline,
-          strokeWidth: 1,
-          shadow: false,
-          depth: 12
-        });
-
-        const stepText = this.add.text(panelX + 28, startY + 10, `Step ${log.step}`, {
-          fontFamily: DUSK_FONTS.body,
-          fontSize: '12px',
-          fontWeight: 'bold',
-          color: DUSK_CSS.primaryLight
-        }).setDepth(13);
-
-        const pathText = this.add.text(panelX + 102, startY + 10, `${log.senderName} (${log.senderId}) ➔ ${log.receiverName} (${log.receiverId})`, {
-          fontFamily: DUSK_FONTS.body,
-          fontSize: '12.5px',
-          fontWeight: 'bold',
-          color: DUSK_CSS.sageMint
-        }).setDepth(13);
-
-        const inText = this.add.text(panelX + 28, startY + 32, `In:  "${log.sentText}"`, {
-          fontFamily: DUSK_FONTS.mono,
-          fontSize: '11.5px',
-          color: DUSK_CSS.onPrimaryContainer,
-          wordWrap: { width: panelW - 60 }
-        }).setDepth(13);
-
-        const outText = this.add.text(panelX + 28, startY + 52, `Out: "${log.forwardedText}"`, {
-          fontFamily: DUSK_FONTS.mono,
-          fontSize: '11.5px',
-          color: DUSK_CSS.onPrimary,
-          wordWrap: { width: panelW - 60 }
-        }).setDepth(13);
-
-        this.logCardsGroup.push(cardBg, stepText, pathText, inText, outText);
-        startY += rowStep;
+      const boxW = pw - 40;
+      const box1Y = py + 124;
+      const b1 = drawRoundedPanel(this, px + 20, box1Y, boxW, 76, {
+        radius: 10, fillColor: DUSK_COLORS.surfaceDark, strokeColor: DUSK_COLORS.outline, strokeWidth: 1, shadow: false, depth: 11
       });
+      const b1Cap = this.add.text(px + 32, box1Y + 10, 'ORIGINAL MESSAGE', {
+        fontFamily: DUSK_FONTS.body, fontSize: '10.5px', fontWeight: 'bold', color: DUSK_CSS.primaryLight
+      }).setDepth(12);
+      const b1Txt = this.add.text(px + 32, box1Y + 28, `"${clue.originalMessage}"`, {
+        fontFamily: DUSK_FONTS.mono, fontSize: '13.5px', color: DUSK_CSS.sageMint, wordWrap: { width: boxW - 24 }
+      }).setDepth(12);
 
-      this.logPageLabel.setText(`Page ${this.logPage + 1} / ${totalPages} (${logs.length} steps)`);
-      prevBtn.setDisabled(this.logPage === 0);
-      nextBtn.setDisabled(this.logPage >= totalPages - 1);
+      const box2Y = box1Y + 90;
+      const b2 = drawRoundedPanel(this, px + 20, box2Y, boxW, 92, {
+        radius: 10,
+        fillColor: DUSK_COLORS.surfaceDark,
+        strokeColor: clue.corrupted ? DUSK_COLORS.tertiary : DUSK_COLORS.secondary,
+        strokeWidth: 1.5,
+        shadow: false,
+        depth: 11
+      });
+      const b2Cap = this.add.text(px + 32, box2Y + 10, 'RECEIVED AT DESTINATION', {
+        fontFamily: DUSK_FONTS.body, fontSize: '10.5px', fontWeight: 'bold', color: statusCol
+      }).setDepth(12);
+      const b2Txt = this.add.text(px + 32, box2Y + 28, `"${clue.receivedMessage}"`, {
+        fontFamily: DUSK_FONTS.mono, fontSize: '13.5px', color: statusCol, wordWrap: { width: boxW - 24 }
+      }).setDepth(12);
+
+      const diffHint = clue.corrupted
+        ? describeTextDiff(clue.originalMessage, clue.receivedMessage)
+        : this.roundState.routeMode === TRANSMISSION_MODES.N_MINUS_1
+          ? `Clean! Everyone on route is honest — check skipped suspect(s): ${(clue.skippedNames || []).join(', ')}`
+          : 'Clean! All villagers on this route are now marked SAFE ✓.';
+
+      const hintBoxY = box2Y + 104;
+      const hBg = drawRoundedPanel(this, px + 20, hintBoxY, boxW, 56, {
+        radius: 10, fillColor: DUSK_COLORS.surfaceDark, strokeColor: DUSK_COLORS.primaryLight, strokeWidth: 1, shadow: false, depth: 11
+      });
+      const hTxt = this.add.text(px + pw / 2, hintBoxY + 28, diffHint, {
+        fontFamily: DUSK_FONTS.body,
+        fontSize: '12.5px',
+        fontWeight: 'bold',
+        color: clue.corrupted ? DUSK_CSS.primaryLight : DUSK_CSS.sageMint,
+        align: 'center',
+        wordWrap: { width: boxW - 24 }
+      }).setOrigin(0.5).setDepth(12);
+
+      this.clueContentGroup.push(head, routeLine, b1, b1Cap, b1Txt, b2, b2Cap, b2Txt, hBg, hTxt);
     };
 
-    renderLogPage();
+    const btnY = py + ph - 34;
+    if (clues.length > 1) {
+      createPolishedButton(this, px + pw / 2 - 96, btnY, 130, 32, '◀ NEWER CLUE', 'secondary', () => {
+        if (this.clueIndex > 0) {
+          this.clueIndex--;
+          renderClue();
+          if (this.refreshSuspectsList) this.refreshSuspectsList();
+        }
+      });
+      createPolishedButton(this, px + pw / 2 + 96, btnY, 130, 32, 'OLDER CLUE ▶', 'secondary', () => {
+        if (this.clueIndex < clues.length - 1) {
+          this.clueIndex++;
+          renderClue();
+          if (this.refreshSuspectsList) this.refreshSuspectsList();
+        }
+      });
+    }
+
+    renderClue();
   }
 
   renderAccusationPanel(rect) {
-    const { x: panelX, y: panelY, w: panelW, h: panelH } = rect;
+    const { x: px, y: py, w: pw, h: ph } = rect;
 
-    drawRoundedPanel(this, panelX, panelY, panelW, panelH, {
+    drawRoundedPanel(this, px, py, pw, ph, {
       radius: 16,
       fillColor: DUSK_COLORS.surface,
       fillAlpha: 0.94,
@@ -235,196 +226,179 @@ export class InvestigationScene extends Phaser.Scene {
       depth: 10
     });
 
-    this.add.text(panelX + panelW / 2, panelY + 24, 'Accuse the Culprit', {
+    this.add.text(px + 20, py + 16, `Banish Traitor (${this.roundState.traitorsRemaining} Left)`, {
       fontFamily: DUSK_FONTS.display,
-      fontSize: '20px',
+      fontSize: '19px',
       fontWeight: 'bold',
       color: DUSK_CSS.primaryLight
-    }).setOrigin(0.5).setDepth(12);
+    }).setDepth(12);
 
-    this.add.text(panelX + panelW / 2, panelY + 48, 'Select the villager who altered the sentence:', {
-      fontFamily: DUSK_FONTS.body,
-      fontSize: '11.5px',
-      color: DUSK_CSS.muted,
-      align: 'center'
-    }).setOrigin(0.5).setDepth(12);
+    const toggleBtn = createPolishedButton(
+      this, px + pw - 94, py + 24, 152, 28,
+      this.filterMode === 'clue' ? 'Filter: Route/Clue' : 'Filter: All Active',
+      'secondary',
+      () => {
+        this.filterMode = this.filterMode === 'clue' ? 'all' : 'clue';
+        toggleBtn.setLabel(this.filterMode === 'clue' ? 'Filter: Route/Clue' : 'Filter: All Active');
+        this.villagerPage = 0;
+        renderSuspectPage();
+      }
+    );
 
+    const listTop = py + 52;
+    const footerSpace = 112;
     const rowH = 58;
-    const rowsFit = Math.max(2, Math.floor((panelH - 190) / rowH));
-    const pageSize = rowsFit * 2;
-    const totalPages = Math.max(1, Math.ceil(this.villagers.length / pageSize));
+    const pageSize = Math.max(3, Math.floor((ph - 52 - footerSpace) / rowH));
 
-    const pagerY = panelY + panelH - 96;
-    const vPrevBtn = createPolishedButton(
-      this, panelX + panelW / 2 - 108, pagerY, 88, 26,
-      '◀ PREV', 'secondary',
-      () => {
-        if (this.villagerPage > 0) {
-          this.villagerPage--;
-          renderVillagerPage();
-        }
-      }
-    );
-
-    const vPageLabel = this.add.text(panelX + panelW / 2, pagerY, '', {
-      fontFamily: DUSK_FONTS.body,
-      fontSize: '12px',
-      fontWeight: 'bold',
-      color: DUSK_CSS.onPrimaryContainer
+    const pagerY = py + ph - 82;
+    const prevBtn = createPolishedButton(this, px + pw / 2 - 102, pagerY, 82, 26, '◀ PREV', 'secondary', () => {
+      if (this.villagerPage > 0) { this.villagerPage--; renderSuspectPage(); }
+    });
+    const pageLbl = this.add.text(px + pw / 2, pagerY, '', {
+      fontFamily: DUSK_FONTS.body, fontSize: '11.5px', fontWeight: 'bold', color: DUSK_CSS.onPrimaryContainer
     }).setOrigin(0.5).setDepth(12);
+    const nextBtn = createPolishedButton(this, px + pw / 2 + 102, pagerY, 82, 26, 'NEXT ▶', 'secondary', () => {
+      this.villagerPage++; renderSuspectPage();
+    });
 
-    const vNextBtn = createPolishedButton(
-      this, panelX + panelW / 2 + 108, pagerY, 88, 26,
-      'NEXT ▶', 'secondary',
-      () => {
-        if (this.villagerPage < totalPages - 1) {
-          this.villagerPage++;
-          renderVillagerPage();
+    const renderSuspectPage = () => {
+      this.suspectGroup.forEach(el => el.destroy());
+      this.suspectGroup = [];
+
+      const active = this.villagers.filter(v => !v.isEliminated);
+      const activeClue = this.roundState.clueHistory?.[this.clueIndex];
+      const safeSet = new Set(this.roundState.safeVillagerIds || []);
+
+      let candidates = active;
+      if (this.filterMode === 'clue' && activeClue) {
+        if (!activeClue.corrupted && this.roundState.routeMode === TRANSMISSION_MODES.N_MINUS_1 && activeClue.skippedVillagerIds?.length > 0) {
+          const skipSet = new Set(activeClue.skippedVillagerIds);
+          const skipped = active.filter(v => skipSet.has(v.id));
+          if (skipped.length > 0) candidates = skipped;
+        } else {
+          const rSet = new Set(activeClue.route);
+          const onRoute = active.filter(v => rSet.has(v.id) && !safeSet.has(v.id));
+          if (onRoute.length > 0) candidates = onRoute;
         }
       }
-    );
 
-    if (totalPages === 1) {
-      vPrevBtn.container.setVisible(false);
-      vNextBtn.container.setVisible(false);
-    }
+      const totalPages = Math.max(1, Math.ceil(candidates.length / pageSize));
+      this.villagerPage = Math.max(0, Math.min(this.villagerPage, totalPages - 1));
+      const slice = candidates.slice(this.villagerPage * pageSize, (this.villagerPage + 1) * pageSize);
 
-    const renderVillagerPage = () => {
-      this.villagerButtonsGroup.forEach(el => el.destroy());
-      this.villagerButtonsGroup = [];
+      pageLbl.setText(`Page ${this.villagerPage + 1}/${totalPages} (${candidates.length})`);
+      prevBtn.setDisabled(this.villagerPage === 0);
+      nextBtn.setDisabled(this.villagerPage >= totalPages - 1);
 
-      const startIdx = this.villagerPage * pageSize;
-      const slice = this.villagers.slice(startIdx, startIdx + pageSize);
-      const colW = (panelW - 44) / 2;
-      const buttonRecords = [];
+      let cy = listTop + 26;
+      const cardW = pw - 36;
+      const cards = [];
 
-      const drawCard = (gfx, cx, cy, selected, cleared) => {
-        gfx.clear();
-        gfx.fillStyle(selected ? DUSK_COLORS.primaryContainer : DUSK_COLORS.surfaceDark, cleared ? 0.52 : 0.96);
-        gfx.fillRoundedRect(cx - colW / 2, cy - 25, colW, 50, 10);
-        gfx.lineStyle(selected ? 2 : 1, selected ? DUSK_COLORS.primaryLight : DUSK_COLORS.outline, 1);
-        gfx.strokeRoundedRect(cx - colW / 2, cy - 25, colW, 50, 10);
+      const drawRow = (g, yCenter, selected, isSafe) => {
+        g.clear();
+        g.fillStyle(selected ? DUSK_COLORS.primaryContainer : DUSK_COLORS.surfaceDark, isSafe ? 0.65 : 0.96);
+        g.fillRoundedRect(px + 18, yCenter - 25, cardW, 50, 10);
+        g.lineStyle(selected ? 2 : 1, selected ? DUSK_COLORS.primaryLight : isSafe ? DUSK_COLORS.secondary : DUSK_COLORS.outline, 1);
+        g.strokeRoundedRect(px + 18, yCenter - 25, cardW, 50, 10);
       };
 
-      slice.forEach((v, idx) => {
-        const globalIdx = startIdx + idx;
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const bx = panelX + 18 + col * (colW + 8) + colW / 2;
-        const by = panelY + 90 + row * rowH;
-        const isSelected = (this.selectedVillagerId === v.id);
-        const isCleared = this.clearedIds.has(v.id);
+      slice.forEach(v => {
+        const g = this.add.graphics().setDepth(12);
+        const isSafe = safeSet.has(v.id);
+        drawRow(g, cy, this.selectedVillagerId === v.id, isSafe);
 
-        const cardGfx = this.add.graphics().setDepth(12);
-        drawCard(cardGfx, bx, by, isSelected, isCleared);
-
-        const hit = this.add.rectangle(bx, by, colW, 50, 0x000000, 0)
+        const hit = this.add.rectangle(px + pw / 2, cy, cardW, 50, 0x000000, 0)
           .setInteractive({ useHandCursor: true }).setDepth(14);
 
-        const pKey = getPortraitKey(this, globalIdx, 'circle');
-        const avatar = this.add.image(bx - colW / 2 + 21, by, pKey).setDepth(13);
-        avatar.setDisplaySize(30, 30);
+        const vIdx = this.villagers.findIndex(item => item.id === v.id);
+        const av = this.add.image(px + 42, cy, getPortraitKey(this, v.characterSlug || Math.max(0, vIdx), 'circle')).setDepth(13);
+        av.setDisplaySize(34, 34);
 
-        const line1 = this.add.text(bx - colW / 2 + 42, by - 9, `${v.id}: ${v.name}`, {
-          fontFamily: DUSK_FONTS.body,
-          fontSize: '12px',
-          fontWeight: 'bold',
-          color: isCleared ? DUSK_CSS.muted : DUSK_CSS.onPrimary
+        const badge = isSafe ? ' ✓ SAFE' : '';
+        const t1 = this.add.text(px + 68, cy - 10, `${v.name} (${v.id})${badge}`, {
+          fontFamily: DUSK_FONTS.body, fontSize: '12.5px', fontWeight: 'bold',
+          color: isSafe ? DUSK_CSS.sageMint : DUSK_CSS.onPrimary
         }).setOrigin(0, 0.5).setDepth(13);
 
-        const line2 = this.add.text(bx - colW / 2 + 42, by + 9, isCleared ? '✓ Cleared' : `${v.trait.icon} ${v.trait.name}`, {
-          fontFamily: DUSK_FONTS.body,
-          fontSize: '10.5px',
-          color: isCleared ? DUSK_CSS.sageMint : DUSK_CSS.primaryLight
+        const t2 = this.add.text(px + 68, cy + 10, `${v.trait.icon} ${v.trait.name} — ${v.trait.possibleBehaviour}`, {
+          fontFamily: DUSK_FONTS.body, fontSize: '10px', color: DUSK_CSS.primaryLight, wordWrap: { width: cardW - 60 }
         }).setOrigin(0, 0.5).setDepth(13);
 
         hit.on('pointerdown', () => {
-          if (isCleared) return;
           SoundFX.playClick();
-          buttonRecords.forEach(b => drawCard(b.gfx, b.bx, b.by, false, this.clearedIds.has(b.v.id)));
-          drawCard(cardGfx, bx, by, true, false);
           this.selectedVillagerId = v.id;
+          cards.forEach(c => drawRow(c.g, c.cy, c.v.id === v.id, safeSet.has(c.v.id)));
           this.accuseBtn.setDisabled(false);
         });
 
-        buttonRecords.push({ gfx: cardGfx, bx, by, v });
-        this.villagerButtonsGroup.push(cardGfx, hit, avatar, line1, line2);
+        cards.push({ g, cy, v });
+        this.suspectGroup.push(g, hit, av, t1, t2);
+        cy += rowH;
       });
-
-      vPageLabel.setText(totalPages > 1 ? `Page ${this.villagerPage + 1} / ${totalPages}` : `${this.villagers.length} Villagers`);
-      vPrevBtn.setDisabled(this.villagerPage === 0);
-      vNextBtn.setDisabled(this.villagerPage >= totalPages - 1);
     };
 
-    renderVillagerPage();
+    this.refreshSuspectsList = renderSuspectPage;
 
-    const btnY = panelY + panelH - 44;
-    const hintW = Math.round((panelW - 44) * 0.44);
-    const accW = Math.round((panelW - 44) * 0.52);
+    const btnY = py + ph - 34;
+    const backW = Math.round((pw - 44) * 0.40);
+    const accW = Math.round((pw - 44) * 0.56);
 
-    createPolishedButton(
-      this, panelX + 18 + hintW / 2, btnY, hintW, 44,
-      '💡 HINT (-50)', 'secondary',
-      () => {
-        this.scoreManager.useHint();
-        this.header.updateStats();
-        const firstCorruptedLog = this.simulationResult.transmissionLogs.find(l => l.isCorruptedAtThisStep);
-        const hintMsg = firstCorruptedLog
-          ? `Hint: The sentence was altered at Step ${firstCorruptedLog.step} (when forwarded to ${firstCorruptedLog.receiverId})!`
-          : `Hint: Examine the early senders closely!`;
+    createPolishedButton(this, px + 18 + backW / 2, btnY, backW, 40, '◀ MAP', 'secondary', () => {
+      this.scene.start('VillageScene', {
+        level: this.levelNumber,
+        score: this.roundState.score,
+        attempts: this.roundState.lives,
+        routeMode: this.roundState.routeMode,
+        resumeRound: this.roundState
+      });
+    });
 
-        this.showFeedbackModal('INVESTIGATION HINT', hintMsg, DUSK_COLORS.primaryLight);
-      }
-    );
+    this.accuseBtn = createPolishedButton(this, px + pw - 18 - accW / 2, btnY, accW, 40, '⚖️ BANISH SUSPECT', 'primary', () => {
+      if (!this.selectedVillagerId) return;
+      this.handleBanish(this.selectedVillagerId, renderSuspectPage);
+    });
+    this.accuseBtn.setDisabled(true);
 
-    this.accuseBtn = createPolishedButton(
-      this, panelX + panelW - 18 - accW / 2, btnY, accW, 44,
-      'ACCUSE ⚖️', 'primary',
-      () => {
-        if (!this.selectedVillagerId) return;
+    renderSuspectPage();
+  }
 
-        const isCorrect = (this.selectedVillagerId === this.secretVillain.id);
-        const attemptResult = this.scoreManager.registerAttempt(isCorrect, this.levelNumber - 1);
-        this.header.updateStats();
+  handleBanish(accusedId, onRefreshList) {
+    const st = this.roundState;
+    const res = resolveAccusation(st, accusedId);
+    if (!res.handled) return;
 
-        if (isCorrect) {
-          this.scene.start('ResultScene', {
-            success: true,
-            levelNumber: this.levelNumber,
-            secretVillain: this.secretVillain,
-            accusedId: this.selectedVillagerId,
-            scoreGained: attemptResult.scoreGained,
-            totalScore: this.scoreManager.totalScore,
-            attemptsRemaining: this.scoreManager.attemptsRemaining
-          });
-        } else {
-          SoundFX.playError();
-          this.clearedIds.add(this.selectedVillagerId);
-          this.selectedVillagerId = null;
-          this.accuseBtn.setDisabled(true);
-          renderVillagerPage();
+    this.selectedVillagerId = null;
+    this.accuseBtn.setDisabled(true);
+    this.header.updateStats();
 
-          if (attemptResult.gameOver) {
-            this.scene.start('ResultScene', {
-              success: false,
-              levelNumber: this.levelNumber,
-              secretVillain: this.secretVillain,
-              accusedId: this.selectedVillagerId,
-              scoreGained: 0,
-              totalScore: this.scoreManager.totalScore,
-              attemptsRemaining: 0
-            });
-          } else {
-            this.showFeedbackModal(
-              'INCORRECT ACCUSATION',
-              `That villager was NOT the true culprit! (-${attemptResult.penalty} pts)\nAttempts remaining: ${'❤️'.repeat(this.scoreManager.attemptsRemaining)}`,
-              DUSK_COLORS.tertiary
-            );
-          }
-        }
-      }
-    );
-    this.accuseBtn.setDisabled(!this.selectedVillagerId);
+    if (res.outcome === 'win') {
+      SoundFX.playVictory();
+      this.scene.start('ResultScene', st);
+      return;
+    }
+
+    if (res.outcome === 'lose') {
+      SoundFX.playError();
+      this.scene.start('ResultScene', st);
+      return;
+    }
+
+    onRefreshList();
+    if (res.caughtTraitor) {
+      SoundFX.playVictory();
+      this.showFeedbackModal(
+        'TRAITOR BANISHED!',
+        `${res.suspect.name} was a traitor! (+${res.pts} pts)\nAnother conspirator remains (${st.traitorsRemaining} left)! Return to Village Map for the next dispatch.`,
+        DUSK_COLORS.secondary
+      );
+    } else {
+      SoundFX.playError();
+      this.showFeedbackModal(
+        'INNOCENT BANISHED',
+        `${res.suspect.name} (${res.suspect.trait.name}) was innocent!\nLives remaining: ${'❤️'.repeat(st.lives)}`,
+        DUSK_COLORS.tertiary
+      );
+    }
   }
 
   showFeedbackModal(titleStr, bodyStr, headerColor = DUSK_COLORS.primaryLight) {
@@ -433,36 +407,19 @@ export class InvestigationScene extends Phaser.Scene {
 
     const overlay = this.add.rectangle(width / 2, height / 2, width, height, DUSK_COLORS.bgDuskTop, 0.82)
       .setInteractive().setDepth(10000);
-
     const bg = drawRoundedPanel(this, width / 2 - modalW / 2, height / 2 - 110, modalW, 220, {
-      radius: 16,
-      fillColor: DUSK_COLORS.surface,
-      fillAlpha: 0.99,
-      strokeColor: headerColor,
-      strokeWidth: 2,
-      depth: 10001
+      radius: 16, fillColor: DUSK_COLORS.surface, fillAlpha: 0.99, strokeColor: headerColor, strokeWidth: 2, depth: 10001
     });
-
     const title = this.add.text(width / 2, height / 2 - 60, titleStr, {
-      fontFamily: DUSK_FONTS.display,
-      fontSize: '20px',
-      fontWeight: 'bold',
-      color: DUSK_CSS.primaryLight
+      fontFamily: DUSK_FONTS.display, fontSize: '20px', fontWeight: 'bold', color: DUSK_CSS.primaryLight
     }).setOrigin(0.5).setDepth(10002);
-
     const body = this.add.text(width / 2, height / 2, bodyStr, {
-      fontFamily: DUSK_FONTS.body,
-      fontSize: '15px',
-      color: DUSK_CSS.onPrimaryContainer,
-      align: 'center',
-      wordWrap: { width: modalW - 48 }
+      fontFamily: DUSK_FONTS.body, fontSize: '14.5px', color: DUSK_CSS.onPrimaryContainer, align: 'center', wordWrap: { width: modalW - 48 }
     }).setOrigin(0.5).setDepth(10002);
 
-    const okBtn = createPolishedButton(
-      this, width / 2, height / 2 + 65, 136, 38,
-      'OK', 'primary',
-      () => [overlay, bg, title, body, okBtn.container].forEach(el => el.destroy())
-    );
+    const okBtn = createPolishedButton(this, width / 2, height / 2 + 66, 136, 38, 'OK', 'primary', () => {
+      [overlay, bg, title, body, okBtn.container].forEach(el => el.destroy());
+    });
     okBtn.container.setDepth(10002);
   }
 }

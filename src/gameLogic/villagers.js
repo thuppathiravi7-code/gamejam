@@ -1,139 +1,157 @@
 /**
- * VILLAGER DATA MODEL & DYNAMIC GENERATOR
+ * VILLAGER DATA MODEL, GRAPH GENERATOR & ELIMINATION HELPERS
+ * Combines Dusk character profiles with directed suggestion graphs.
  */
-
-import { TRAIT_LIST, TRAITS } from './traits.js';
+import { getAvailableTraits, getTraitObject } from './traits.js';
+import { createRng, shuffleArray, dealFromPool } from './random.js';
+import { VILLAGER_CHARACTER_SLUGS } from '../utils/assetLoader.js';
 
 const VILLAGER_NAMES = [
-  "Alice", "Bob", "Charlie", "Diana", "Eli", "Fiona", "George", "Hannah",
-  "Ian", "Julia", "Kevin", "Luna", "Milo", "Nora", "Oliver", "Piper",
-  "Quinn", "Rosa", "Sam", "Tessa", "Ulysses", "Vera", "Will", "Xena",
-  "Yusuf", "Zoe", "Arthur", "Bella", "Cyrus", "Dora", "Ezra", "Flora",
-  "Gideon", "Hazel", "Isaac", "Jade"
-];
-
-const VILLAGER_AVATARS = [
-  'villager_1', 'villager_2', 'villager_3', 'villager_4',
-  'villager_5', 'villager_6', 'villager_7', 'villager_8'
+  'Alice', 'Bob', 'Charlie', 'Diana', 'Eli', 'Fiona', 'George', 'Hannah',
+  'Ian', 'Julia', 'Kevin', 'Luna', 'Milo', 'Nora', 'Oliver', 'Piper',
+  'Quinn', 'Rosa', 'Sam', 'Tessa', 'Ulysses', 'Vera', 'Will', 'Xena',
+  'Yusuf', 'Zoe', 'Arthur', 'Bella', 'Cyrus', 'Dora', 'Ezra', 'Flora',
+  'Gideon', 'Hazel', 'Isaac', 'Jade'
 ];
 
 export class Villager {
-  constructor(id, name, trait, isVillain = false, avatar = 'villager_1') {
+  constructor(id, name, trait, isVillain = false, avatar = 'villager_1', suggests = [], characterSlug = null) {
     this.id = id;
     this.name = name;
-    this.trait = trait; // Trait object from TRAITS
+    this.trait = trait;
     this.isVillain = isVillain;
     this.avatar = avatar;
-    this.receivedMessages = [];  // Array of { senderId, text, step }
-    this.forwardedMessages = []; // Array of { receiverId, text, step }
+    this.characterSlug = characterSlug || VILLAGER_CHARACTER_SLUGS[0];
+    this.suggests = [...suggests];
+    this.isEliminated = false;
+    this.status = 'active';
+    this.receivedMessages = [];
+    this.forwardedMessages = [];
     this.x = 0;
     this.y = 0;
-    this.status = 'active'; // 'active', 'eliminated', 'suspect'
   }
 
-  /**
-   * Resets memory for a new transmission round
-   */
   resetMemory() {
     this.receivedMessages = [];
     this.forwardedMessages = [];
   }
 
-  /**
-   * Record a received message
-   */
   receiveMessage(senderId, text, step) {
     this.receivedMessages.push({ senderId, text, step });
   }
 
-  /**
-   * Record a forwarded message
-   */
   forwardMessage(receiverId, text, step) {
     this.forwardedMessages.push({ receiverId, text, step });
   }
-
-  /**
-   * Get the primary received message for display
-   */
-  getPrimaryReceivedMessage() {
-    return this.receivedMessages.length > 0 ? this.receivedMessages[0].text : null;
-  }
-
-  /**
-   * Get the primary forwarded message for display
-   */
-  getPrimaryForwardedMessage() {
-    return this.forwardedMessages.length > 0 ? this.forwardedMessages[0].text : null;
-  }
 }
 
-/**
- * Generate a list of villagers for a level
- * @param {number} count Number of villagers to generate
- * @param {number} villainIndex Index of the villain (if null, picked randomly)
- */
-export function generateVillagers(count, villainIndex = null) {
-  const villagers = [];
-  const namesPool = [...VILLAGER_NAMES];
-  const traitsPool = [...TRAIT_LIST];
+function buildSuggestions(ids, perVillager, rng) {
+  const n = ids.length;
+  const suggests = new Map(ids.map(id => [id, []]));
+  if (n < 2) return suggests;
 
-  // Pick villain index if not provided
-  const chosenVillainIdx = villainIndex !== null ? villainIndex : Math.floor(Math.random() * count);
+  // Hamiltonian cycle backbone ensures reachability across the village
+  const order = shuffleArray(ids, rng);
+  order.forEach((id, k) => {
+    suggests.get(id).push(order[(k + 1) % n]);
+  });
 
-  for (let i = 0; i < count; i++) {
-    const id = `V${String(i + 1).padStart(2, '0')}`;
-
-    // Pick name without replacement if possible
-    const nameIdx = i % namesPool.length;
-    const name = namesPool[nameIdx];
-
-    // Pick trait (all villagers get normal personality traits so the villain blends in)
-    const isVillain = (i === chosenVillainIdx);
-    const availableTraits = traitsPool.filter(t => t.id !== 'villain');
-    const trait = availableTraits[i % availableTraits.length];
-
-    const avatar = VILLAGER_AVATARS[i % VILLAGER_AVATARS.length];
-    const villager = new Villager(id, name, trait, isVillain, avatar);
-    villagers.push(villager);
+  const target = Math.min(perVillager, n - 1);
+  for (const id of ids) {
+    const list = suggests.get(id);
+    const candidates = shuffleArray(
+      ids.filter(other => other !== id && !list.includes(other)),
+      rng
+    );
+    while (list.length < target && candidates.length > 0) {
+      list.push(candidates.pop());
+    }
   }
-
-  return villagers;
+  return suggests;
 }
 
-/**
- * Position villagers in a pleasing layout grid / circle for Phaser display
- */
+export function generateVillagers(count, options = {}) {
+  const { seed, suggestionsPerVillager = 2 } = options;
+  const rng = seed === undefined ? Math.random : createRng(seed);
+  const traitIds = getAvailableTraits();
+  const dealtTraits = dealFromPool(traitIds, count, rng);
+
+  // Shuffle display names and character skins per seed while keeping V01..Vnn stable house IDs
+  const namesPool = dealFromPool(VILLAGER_NAMES, count, rng);
+  const slugPool = dealFromPool(VILLAGER_CHARACTER_SLUGS, count, rng);
+  const ids = dealtTraits.map((_, i) => `V${String(i + 1).padStart(2, '0')}`);
+  const suggests = buildSuggestions(ids, Math.max(1, suggestionsPerVillager), rng);
+
+  return dealtTraits.map((traitId, i) => {
+    const id = ids[i];
+    const traitObj = getTraitObject(traitId);
+    const avatar = `avatar_${slugPool[i]}`;
+    return new Villager(id, namesPool[i], traitObj, false, avatar, suggests.get(id), slugPool[i]);
+  });
+}
+
+export function getActiveVillagers(villagers) {
+  return villagers.filter(v => !v.isEliminated && v.status !== 'eliminated');
+}
+
+export function getVillagerById(villagers, id) {
+  return villagers.find(v => v.id === id) || null;
+}
+
+export function eliminateVillager(villagers, id) {
+  const target = getVillagerById(villagers, id);
+  if (!target) return { villagers, eliminated: null };
+  target.isEliminated = true;
+  target.status = 'eliminated';
+  return { villagers, eliminated: target };
+}
+
+export function isValidRoute(villagers, route) {
+  if (!Array.isArray(route) || route.length === 0) return false;
+  const byId = new Map(villagers.map(v => [v.id, v]));
+  const seen = new Set();
+
+  for (let i = 0; i < route.length; i++) {
+    const v = byId.get(route[i]);
+    if (!v || v.isEliminated || seen.has(v.id)) return false;
+    seen.add(v.id);
+
+    if (i > 0) {
+      const prev = byId.get(route[i - 1]);
+      if (!prev || !prev.suggests.includes(v.id)) return false;
+    }
+  }
+  return true;
+}
+
 export function layoutVillagers(villagers, canvasWidth = 1024, canvasHeight = 768) {
   const count = villagers.length;
-  const padding = 100;
+  const padding = 86;
   const areaWidth = canvasWidth - padding * 2;
   const areaHeight = canvasHeight - padding * 2;
   const centerX = canvasWidth / 2;
-  const centerY = canvasHeight / 2 + 30;
+  const centerY = canvasHeight / 2;
 
-  if (count <= 7) {
-    // Circle layout for small count
-    const radius = Math.min(areaWidth, areaHeight) * 0.35;
+  if (count <= 8) {
+    const radius = Math.min(areaWidth, areaHeight) * 0.36;
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 - Math.PI / 2;
       villagers[i].x = centerX + Math.cos(angle) * radius;
       villagers[i].y = centerY + Math.sin(angle) * radius;
     }
   } else {
-    // Multi-row grid layout for larger count
-    const cols = Math.ceil(Math.sqrt(count * 1.3));
+    const cols = Math.ceil(Math.sqrt(count * 1.45));
     const rows = Math.ceil(count / cols);
-    const spacingX = areaWidth / (cols + 1);
-    const spacingY = areaHeight / (rows + 1);
+    const cellW = areaWidth / Math.max(1, cols);
+    const cellH = areaHeight / Math.max(1, rows);
 
     for (let i = 0; i < count; i++) {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      villagers[i].x = padding + spacingX * (col + 1);
-      villagers[i].y = padding + 40 + spacingY * (row + 1);
+      const staggerX = (row % 2 === 1 ? cellW * 0.14 : -cellW * 0.14);
+      villagers[i].x = padding + col * cellW + cellW / 2 + staggerX;
+      villagers[i].y = padding + row * cellH + cellH / 2;
     }
   }
-
   return villagers;
 }

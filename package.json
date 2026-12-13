@@ -5,8 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "start": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "server": "node server/index.js",
+    "dev:server": "node --watch server/index.js",
+    "install:server": "npm --prefix server install"
   },
   "dependencies": {
     "phaser": "^3.80.0"

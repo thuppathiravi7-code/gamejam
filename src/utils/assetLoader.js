@@ -1,7 +1,23 @@
 /**
- * GAME ASSET PRELOADER & PORTRAIT TEXTURE BUILDER
- * Loads bespoke Dusk artwork, 8 villager portraits, and builds crisp circular/rounded textures.
+ * GAME ASSET PRELOADER & PUBLIC CHARACTER REGISTRY
+ * Loads bespoke Dusk artwork, modular village-pack sprites, 15 cutout characters
+ * from public/, and builds circular/card portrait textures.
  */
+
+export const VILLAGER_CHARACTER_SLUGS = [
+  'boy_normal',
+  'cute_girl',
+  'old_man',
+  'farmin_girl',
+  'lady_1',
+  'soldier',
+  'lady_2',
+  'boy_working',
+  'small_boy',
+  'slave_man',
+  'women_working',
+  'slave_2'
+];
 
 export function preloadGameAssets(scene) {
   const queueImage = (key, url) => {
@@ -10,25 +26,39 @@ export function preloadGameAssets(scene) {
     }
   };
 
-  // Bespoke Dusk Artwork & Map Terrain
+  // Bespoke Dusk Artwork & Legacy Fallback Map
   queueImage('dusk_backdrop', '/assets/generated/dusk_backdrop.jpg');
   queueImage('village_map_terrain', '/assets/generated/village_map_terrain.jpg');
 
-  // 8 Distinct Villager Character Portraits
+  // Modular 2.5D Dusk Village Pack (Evolving Map Assets)
+  const villagePack = [
+    ['vp_cottage_terracotta', '/assets/village-pack/cottage_terracotta.png'],
+    ['vp_cottage_slate', '/assets/village-pack/cottage_slate.png'],
+    ['vp_cottage_manor', '/assets/village-pack/cottage_manor.png'],
+    ['vp_belltower', '/assets/village-pack/landmark_belltower.png'],
+    ['vp_fountain', '/assets/village-pack/landmark_fountain.png'],
+    ['vp_bridge', '/assets/village-pack/prop_bridge.png'],
+    ['vp_stall', '/assets/village-pack/prop_stall.png'],
+    ['vp_well', '/assets/village-pack/prop_well.png'],
+    ['vp_tree_oak', '/assets/village-pack/tree_oak.png'],
+    ['vp_tree_pine', '/assets/village-pack/tree_pine.png'],
+    ['vp_tile_grass', '/assets/village-pack/tile_grass.jpg'],
+    ['vp_tile_cobble', '/assets/village-pack/tile_cobble.jpg']
+  ];
+  villagePack.forEach(([key, url]) => queueImage(key, url));
+
+  // Extracted Public Folder Character Sprites & Round Portraits (15 distinct characters)
+  ['hero', 'villain', 'village_head', ...VILLAGER_CHARACTER_SLUGS].forEach(slug => {
+    queueImage(`char_${slug}`, `/assets/characters/char_${slug}.png`);
+    queueImage(`avatar_${slug}`, `/assets/characters/avatar_${slug}.png`);
+  });
+
+  // Legacy Dusk portraits kept as secondary fallback
   for (let i = 1; i <= 8; i++) {
     queueImage(`portrait_${i}`, `/assets/generated/portrait_${i}.jpg`);
   }
-
-  // Kenney Fantasy Town Lantern & Banner accents
-  queueImage('prop_lantern', '/assets/fantasy-town/Previews/lantern.png');
-  queueImage('prop_banner_red', '/assets/fantasy-town/Previews/banner-red.png');
-  queueImage('prop_banner_green', '/assets/fantasy-town/Previews/banner-green.png');
 }
 
-/**
- * Generates crisp anti-aliased circular (128x128) and rounded-card (256x256)
- * textures from the loaded portrait images so pins/cards require zero WebGL masks.
- */
 export function buildMaskedPortraitTextures(scene) {
   for (let i = 1; i <= 8; i++) {
     const srcKey = `portrait_${i}`;
@@ -36,7 +66,6 @@ export function buildMaskedPortraitTextures(scene) {
     const srcImg = scene.textures.get(srcKey).getSourceImage();
     if (!srcImg) continue;
 
-    // 1. High-Res Circular Pin Avatar (192x192)
     const circleKey = `portrait_circle_${i}`;
     if (!scene.textures.exists(circleKey)) {
       const tex = scene.textures.createCanvas(circleKey, 192, 192);
@@ -53,7 +82,6 @@ export function buildMaskedPortraitTextures(scene) {
       tex.refresh();
     }
 
-    // 2. High-Res Rounded Dossier Card Portrait (384x384)
     const cardKey = `portrait_card_${i}`;
     if (!scene.textures.exists(cardKey)) {
       const tex = scene.textures.createCanvas(cardKey, 384, 384);
@@ -81,12 +109,29 @@ export function buildMaskedPortraitTextures(scene) {
   }
 }
 
-export function getPortraitKey(scene, index, variant = 'circle') {
-  const idx = ((index % 8) + 8) % 8 + 1;
+export function getCharacterSlug(indexOrSlug = 0) {
+  if (typeof indexOrSlug === 'string' && indexOrSlug.length > 0) return indexOrSlug;
+  const i = Math.abs(Number(indexOrSlug) || 0);
+  return VILLAGER_CHARACTER_SLUGS[i % VILLAGER_CHARACTER_SLUGS.length];
+}
+
+export function getCharacterSpriteKey(scene, indexOrSlug = 0) {
+  const slug = getCharacterSlug(indexOrSlug);
+  const key = `char_${slug}`;
+  if (scene.textures.exists(key)) return key;
+  return 'player_hero_sheet';
+}
+
+export function getPortraitKey(scene, indexOrSlug = 0, variant = 'circle') {
+  const slug = getCharacterSlug(indexOrSlug);
+  const avatarKey = `avatar_${slug}`;
+  if (scene.textures.exists(avatarKey)) return avatarKey;
+
+  const idx = ((Number(indexOrSlug) || 0) % 8 + 8) % 8 + 1;
   const targetKey = `portrait_${variant}_${idx}`;
   if (scene.textures.exists(targetKey)) return targetKey;
   if (scene.textures.exists(`portrait_${idx}`)) return `portrait_${idx}`;
-  return `npc_human_${idx}`;
+  return 'npc_human_1';
 }
 
 export function fitImageCover(img, targetW, targetH) {

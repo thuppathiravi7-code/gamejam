@@ -1,0 +1,1252 @@
+Conversation Log
+analyse the whole game and make knowldge of the whole game and features and everything
+
+Here is a complete breakdown of the VILLAGER game—its architecture, gameplay loop, systems, assets, UI, and current technical quirks/gaps.
+
+1. Overview & Tech Stack
+Title & Concept: VILLAGER — a 2D top-down RPG mystery & logic-puzzle game built around the theme "Small Beginnings": a single sentence travels through a village communication graph, and exactly one secret Villain corrupts a single word when forwarding it.
+Engine & Tooling: Phaser ^3.80.0 + Vite ^5.2.0 (ES Modules) configured in package.json, index.html, and style.css.
+Display Config (src/main.js): 1280×860 canvas (Phaser.AUTO, Phaser.Scale.FIT, CENTER_BOTH, roundPixels: true, background #1a1625). Note that no Arcade Physics engine config is registered in main.js.
+2. Project & Module Architecture
+Layer	Files	Purpose
+Entry	src/main.js	Initializes Phaser game and registers 5 scenes
+Scenes	MenuScene.js, VillageScene.js, TransmissionScene.js, InvestigationScene.js, ResultScene.js	UI screens, exploration, evidence inspection, and results
+Game Logic	levels.js, traits.js, villagers.js, message.js, transmission.js, villain.js, scoring.js, gameHistory.js	Level scaling, traits, NPC model, word corruption, BFS graph transmission, scoring, and localStorage persistence
+Entities	Player.js, Villager.js	Player avatar and roaming roadside villager sprites
+Systems	RoadSystem.js, MovementSystem.js, CollisionSystem.js, SpawningSystem.js	Road clamping/pathing and input handling (plus unused/fallback collision & spawning helpers)
+UI & Utils	HUD.js, DialogueBox.js, assetGenerator.js, audioSystem.js	HUD overlay, interrogation modal, procedural pixel textures, and Web Audio synthesizer
+Design & Assets	Figma-Design/README.md, design-tokens.json, village.json	Design tokens, HTML template preview, Kenney asset packs (fantasy-town, sketch-town), and a 24×24 Tiled JSON map
+3. Scene Flow & Gameplay Loop
+MenuScene (MenuScene.js):
+Generates procedural textures via generatePixelAssets().
+Shows player name & all-time high score (prompts via window.prompt after 500ms if name is still 'Inspector Player').
+Provides Start Game (starts VillageScene at Level 1, score 0), Game History modal (top 6 saved rounds), and How to Play modal.
+VillageScene (VillageScene.js):
+Builds the level's villagers, picks one secret Villain, constructs the communication graph, renders the 1280×860 village, and spawns villagers along the road network.
+Opens a Create Original Village Message modal (promptCustomSentenceModal) where the player types any custom sentence via window.prompt (default "I love my village.") or picks one of 3 preset suggestions, then runs CommunicationNetwork.simulateTransmission(...) immediately.
+Player walks the roads (WASD / Arrow keys / touch D-Pad, plus Sprint button on HUD) and approaches villagers (< 75px) to press [E] or tap TALK 🗣️.
+DialogueBox (DialogueBox.js) displays the villager's portrait, trait, quote, suspicion meter, Received vs Forwarded message, plus Accuse Villain and All Evidence (transitions to InvestigationScene).
+TransmissionScene (TransmissionScene.js):
+Designed as an animated graph playback (✉️ flying between nodes every 1.5s + SKIP ▶), transitioning to InvestigationScene. Currently not called by VillageScene.
+InvestigationScene (InvestigationScene.js):
+Header shows Original vs Final Received sentence and ❤️ attempts remaining.
+Left panel lists step-by-step transmission logs (highlighting isCorruptedAtThisStep steps).
+Right panel lets the player select a villager, buy a Hint (-50 pts, reveals the exact step number where corruption occurred), or Accuse (± attempts / transition to ResultScene).
+ResultScene (ResultScene.js):
+Persists round result to localStorage via GameHistoryManager.recordRoundResult().
+Reveals the true Villain (id, name, quote), round points, and total score.
+On victory: Next Level (Levels 1–10, carrying totalScore forward and resetting attempts to 3) or Main Menu after Level 10. On defeat: Try Again (restarts current level with current totalScore) or Main Menu.
+4. Core Game Logic & Mechanics
+10-Level Progression (levels.js):
+Levels 1–2 (ONE_TO_ONE): 5 and 7 villagers in a linear chain (V01 -> V02 -> ...).
+Levels 3–6 (ONE_TO_MANY): 10, 12, 15, and 20 villagers in a binary tree (i -> 2i+1, 2i+2).
+Levels 7–10 (NETWORK): 22, 25, 30, and 35 villagers with a linear backbone plus randomized forward cross-links (i -> i+2 or i+3, ~60% chance per node).
+BFS Transmission & Cycle Prevention (transmission.js):
+Starts at V01 receiving the original text from 'SYSTEM' at step 0.
+Uses a visitedNodes Set and BFS queue so every reachable villager receives the message once.
+Only sender.isVillain === true corrupts the sentence (corruptSentence); all other villagers forward messageText verbatim.
+Dynamic Word Corruption Engine (message.js):
+Scans words in order against DYNAMIC_DICTIONARY (34 antonym/corruption pairs such as love -> hate, tomorrow -> never, baker -> thief, safe -> unsafe), preserving leading capitalization and trailing punctuation, and stops after altering one word.
+Fallback: If no dictionary keyword matches, alters the middle word (Math.floor(words.length / 2)) to "fake" (length > 3), "no", "is not", "are not", or "won't".
+Villagers & 20 Traits (traits.js, villagers.js):
+36 villager names (Alice–Jade, cycling on wrap) and 8 procedural human outfits (npc_human_1–8).
+20 defined traits (Honest, Forgetful, Exaggerator, Villain, Confused, Whisperer, etc.). Traits provide dialogue flavor; non-villains get non-villain traits assigned cyclically, while the culprit gets TRAITS.VILLAIN.
+Scoring & Persistence (scoring.js, gameHistory.js):
+3 attempts per round.
+Win formula: Math.round((500 + level * 100 + max(0, 300 - seconds * 5)) * (attemptsRemaining / 3)).
+Penalties: -50 pts per hint; -150 pts and -1 attempt per wrong accusation (resets streak; 0 attempts triggers Defeat).
+Storage keys: villager_player_name, villager_game_history (capped at 50 entries), villager_high_score.
+5. World, Controls, Visuals & Audio
+Road-Locked Movement (RoadSystem.js, Player.js, Villager.js):
+Player starts at (120, 480) on the West wooden bridge and is clamped within 32px of 23 connected road segments (clampToRoad), with directional textures (player_hero_down/up/left/right) and y-based 2.5D depth sorting.
+Villagers roam randomly between roadside targets at 40 px/s and pause/face the player within 80px.
+Village Environment (VillageScene.js, assetGenerator.js):
+Tiled procedural grass, left river + rocks + wooden bridge, central pond with lily pads, Grand Temple, 2 water wells, 3 farm plots, 2 haystacks, 11 red-roof cottages, 22 lush trees, plus preloaded Kenney cart_preview and fence_wood_2d sprites.
+HUD (HUD.js) & Audio (audioSystem.js):
+Top-left hero portrait, name, level, static HP/MP bars, quest banner; top-right 100×100 minimap with live yellow player marker; bottom-left touch D-pad; bottom-right Talk (🗣️) and hold-to-sprint (🏃, speed 220 -> 320) buttons.
+SoundFX synthesizes footsteps, talk blips, UI clicks, victory arpeggio, and error buzzes via the Web Audio API (no external audio files).
+6. Notable Bugs, Gaps & Unused Code Found in the Codebase
+Villain Identity Is Spoiled in UI: VillainManager.assignSecretVillain sets the culprit's trait to TRAITS.VILLAIN (😈 Villain), and both DialogueBox.js and InvestigationScene.js render the trait icon/name directly. In addition, DialogueBox flags 🔴 SUSPICION LEVEL: 100% and InvestigationScene labels (Corrupted!) on the step.
+Leaf Villagers Show False 100% Suspicion in DialogueBox: In DialogueBox.js, villagers at the end of a chain/branch have fwdMsg = "(End of transmission line)", so recMsg !== fwdMsg evaluates to true and displays 🔴 SUSPICION LEVEL: 100% (WORD ALTERED HERE!) even when they are innocent.
+Levels 3–10 Truncation in InvestigationScene: InvestigationScene.js renders only the first 7 log rows and line 168 lists only this.villagers.slice(0, 8), making V09–V35 unselectable from the Investigation accusation panel (they can still be accused via DialogueBox in VillageScene). Its panels also still target a 1024×768 layout inside the 1280×860 canvas.
+Legend Card Render Order Bug: In VillageScene.js, legendBg is added to legendContainer after the legend item texts, covering the text labels beneath the parchment background.
+Non-Functional HUD Elements & Missing Feedback: In HUD.js, the pause button (⏸) has no click handler and HP/MP bars are static. In VillageScene.js, a wrong accusation inside DialogueBox silently reopens the dialogue without an error sound or incorrect-guess message.
+Disconnected / Dead Modules:
+TransmissionScene.js and layoutVillagers() in villagers.js are never called.
+CollisionSystem.js and Player physics body setup are inactive because main.js has no physics config.
+SpawningSystem.js, getRandomMessage(), compareSentences(), VillainManager.verifyAccusation(), VillainManager.eliminateCurrentVillain(), and village.json are unused at runtime.
+ResultScene.js omits attemptsRemaining when calling GameHistoryManager.recordRoundResult(), so saved history always logs 0.
+
+If you'd like to start fixing any of these issues, refactoring a system, or adding new features, let me know where you want to focus!
+
+ fix now
+
+All identified gameplay, UI, and logic bugs have been fixed:
+
+1. Removed Villain Identity Spoilers & Leaf-Node Logic Bugs
+villagers.js & villain.js: Kept normal personality traits on all villagers (including the secret Villain) instead of overwriting the culprit's trait with TRAITS.VILLAIN (😈 Villain).
+VillageScene.js (runTransmission): Added a post-simulation check so if the randomly chosen villain happened to be a leaf node with no outgoing forwards in the BFS tree, the villain is reassigned to a forwarding villager and re-simulated—guaranteeing an observable corruption step in every round across all 10 levels.
+message.js: Added a guard in corruptSentence() fallback replacement so words like "fake" aren't replaced with themselves.
+2. Fixed Dialogue, Modals, Legend & HUD
+DialogueBox.js:
+Replaced the buggy suspicion meter (which flagged leaf villagers with "WORD ALTERED HERE!" and spoiled the culprit) with a neutral transmission role bar (Origin Node, Relayed Message, End of Line, or Not Reached).
+Added the ✖ close button label into the container (fixing the leaked text object) and added onClose cleanup + interactive modal backdrop.
+VillageScene.js & MenuScene.js:
+Fixed the bottom-right Legend card container order so legendBg no longer renders over the legend labels.
+Added typeBtnText to modalGroup so "✏️ TYPE CUSTOM SENTENCE" is properly destroyed when starting transmission.
+Added isModalOpen input blocking (plus interactive modal overlays) so movement/interact keys don't trigger behind open modals.
+Added error SFX and a clear "INCORRECT ACCUSATION" feedback modal when accusing the wrong villager from DialogueBox.
+HUD.js:
+Replaced static HP/MP values with live Attempts (❤️) and Score (🏆) counters (updateStats()).
+Wired the ⏸ pause button to VillageScene.showPauseModal() (Resume, All Evidence, Restart Level, Main Menu).
+3. Upgraded InvestigationScene, TransmissionScene, & ResultScene
+InvestigationScene.js:
+Expanded layout to fill 1280×860.
+Removed (Corrupted!) step spoilers and added In: vs Out: message comparison on every log card.
+Added pagination for all transmission logs (7 per page) and all 5–35 villagers (2-column grid, 14 per page) so Levels 3–10 are fully playable.
+Updated header Attempts and Score live on hints and wrong accusations, and added a 📡 VIEW NETWORK button to inspect the animated transmission graph.
+TransmissionScene.js: Connected it cleanly to InvestigationScene, computing graph positions with layoutVillagers() on node copies so VillageScene road positions aren't mutated.
+ResultScene.js: Passed attemptsRemaining into GameHistoryManager.recordRoundResult() and displayed the villain's disguise trait alongside the 😈 reveal.
+Verification
+Production Build (npm run build): Passed (28 modules transformed, built dist/ with exit code 0).
+10-Level Logic Simulation (node script): Verified Levels 1–10 (5 to 35 villagers) produce spoilerTrait: false and at least one corrupted transmission step in every level. (Note: Live browser playtesting was not run in this session.)
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VILLAGER — Village Map</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'amber-glow': '#D97706',
+        'sage-mint': '#99EFE5',
+        'crimson-wash': '#FFDAD6',
+        'light-primary': '#903F00',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#B45309',
+        'light-on-primary-container': '#FFF1EB',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#00504A',
+        'light-tertiary': '#AE1216',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#D2302B',
+        'light-on-tertiary-container': '#FFF1EF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF9FB',
+        'light-on-background': '#1B1C1E',
+        'light-surface': '#FAF9FB',
+        'light-surface-dim': '#DBD9DC',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F3F5',
+        'light-surface-container': '#EFEDF0',
+        'light-surface-container-high': '#E9E8EA',
+        'light-surface-container-highest': '#E3E2E4',
+        'light-on-surface': '#1B1C1E',
+        'light-surface-variant': '#FADDCE',
+        'light-on-surface-variant': '#564338',
+        'light-outline': '#897267',
+        'light-outline-variant': '#DDC1B3',
+        'light-inverse-surface': '#303032',
+        'light-inverse-on-surface': '#F2F0F3',
+        'light-inverse-primary': '#FFB68E',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '32px',
+      },
+      fontFamily: {
+        'display': ['"Fraunces"', 'sans-serif'],
+        'headline': ['"Fraunces"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Cutive Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['56px', { lineHeight: '62px', letterSpacing: '-1px', fontWeight: '600' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-md': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&amp;family=Instrument+Sans:wght@400;600;700&amp;family=Cutive+Mono&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .game-btn-gold { box-shadow: inset 0 1px 0 rgba(255, 241, 235, 0.45), 0 6px 16px rgba(0, 0, 0, 0.55); }
+  </style>
+</head>
+<body class="bg-light-on-surface text-light-on-primary font-body antialiased overflow-x-hidden">
+  <div class="relative min-h-[1024px] w-full flex flex-col justify-between p-gutter-lg gap-gutter-md overflow-hidden" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Full-Bleed Dusk Village Backdrop -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBZkPYxC9GBTUBe7tclnnZ_NCpSlUYzmjnTGF-4YOs3w1-ItdLgGf3CwU9BleBgCg9Sv-K5BPtbZkxo-q6JhMadWgagn33dRI8LYDkJ7NUAaZu7eunlyBhK5XK2MhSmDlUEJZWjqFHnmIdOP30LAc3YqpoQEKVZaVzDqJ0mmFXtUlHBv5cY_2fN5P9eJ6wC6uUTOtsxXK-SXg250dLOc-LCAqUwU2iTneW_WiMBaYzHF6DgRczEQw0fEvA" alt class="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none" aria-hidden="true">
+    <div class="absolute inset-0 pointer-events-none" style="background: linear-gradient(180deg, rgba(18, 22, 19, 0.85) 0%, rgba(18, 22, 19, 0.72) 50%, rgba(18, 22, 19, 0.90) 100%);" aria-hidden="true"></div>
+
+    <!-- Shared Floating Dusk Game HUD -->
+    <header class="relative z-10 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../main-menu-dusk/MainMenuDusk.html" class="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-lg bg-light-inverse-surface/95 border border-light-outline hover:border-light-inverse-primary">
+          <span class="material-symbols-outlined text-amber-glow text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">mystery</span>
+          <span class="font-headline text-title-lg text-light-inverse-primary" data-design-text-token="title-lg">VILLAGER</span>
+        </a>
+        <span class="font-label text-label-md text-light-on-primary-container px-gutter-md py-2 rounded-lg bg-light-inverse-surface/90 border border-light-outline tabular-nums" data-design-text-token="label-md">LEVEL 2 • HARBOR FOG</span>
+      </div>
+
+      <nav aria-label="Game screens" class="flex items-center gap-gutter-xs p-1 rounded-xl bg-light-inverse-surface/95 border border-light-outline">
+        <a href="../village-map/VillageMap.html" class="px-gutter-md py-1.5 rounded-lg bg-light-primary-container text-light-on-primary border border-light-inverse-primary font-label text-label-md" aria-current="page">Village Map</a>
+        <a href="../message-transmission/MessageTransmission.html" class="px-gutter-md py-1.5 rounded-lg text-light-on-primary-container hover:bg-light-on-surface font-label text-label-md">Transmissions</a>
+        <a href="../investigation/Investigation.html" class="px-gutter-md py-1.5 rounded-lg text-light-on-primary-container hover:bg-light-on-surface font-label text-label-md">Investigation</a>
+        <a href="../level-progression/LevelProgression.html" class="px-gutter-md py-1.5 rounded-lg text-light-on-primary-container hover:bg-light-on-surface font-label text-label-md">Chapters</a>
+      </nav>
+
+      <div class="flex items-center gap-gutter-sm">
+        <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-lg bg-light-error-container text-light-on-error-container border border-light-tertiary tabular-nums">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">warning</span>
+          <span class="font-label text-label-md" data-design-text-token="label-md">2 Clues Found</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Village Map & Dossier Stage -->
+    <main class="relative z-10 max-w-7xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch my-auto">
+
+      <!-- Left 8 Cols: Interactive Cartoon Village Map -->
+      <section class="lg:col-span-8 rounded-xl bg-light-inverse-surface/95 border border-light-outline p-gutter-md shadow-lg flex flex-col gap-gutter-md">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div>
+            <h1 class="font-headline text-headline-md text-light-inverse-primary" data-design-text-token="headline-md">Oakhaven Crossing Network</h1>
+            <p class="font-body text-body-md text-light-on-primary-container" data-design-text-token="body-md">Select a villager pin to inspect their personality and active dispatch routes.</p>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center gap-1.5 px-gutter-sm py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-md">
+              <span class="w-2 h-2 rounded-full bg-light-secondary" aria-hidden="true"></span> Verified Route
+            </span>
+            <span class="inline-flex items-center gap-1.5 px-gutter-sm py-1 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-md">
+              <span class="w-2 h-2 rounded-full bg-light-tertiary" aria-hidden="true"></span> Tampered Route
+            </span>
+          </div>
+        </div>
+
+        <!-- Aspect-Locked Map Wrapper with SVG Connections & Percentage Pins -->
+        <div class="relative w-full aspect-video rounded-lg overflow-hidden border border-light-outline bg-light-on-surface">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrD4mh8iAsh71jf8hg66S4qJy6yRtQHC-gzkfTDW4ZaY-rZwQOKU4rsfUtN--I3em7HEvrKt3_x9vGhAO_Z8CFj_6CvJ1r7fW1cU8sJr8tf4Prp6MJxjIkwzFqQH-m1UwglILCBOGe8lujrDJCeMz5UaORy8dAJeoQacFRuYEFbMQdIf6JuXJZZOetsOL21Hm9PaqvSSL71i71ZcvB6uaE_uUyvJEnmSXRhXQ13tskGlPo8F886YeWZ4Zf3FjqMe" alt="Aerial cartoon-clay map of Oakhaven Crossing showing five village landmarks" class="w-full h-full object-cover brightness-90">
+
+          <!-- SVG Communication Connections -->
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+            <line x1="22" y1="26" x2="50" y2="48" stroke="#006A63" stroke-width="1.1" stroke-linecap="round"></line>
+            <line x1="50" y1="48" x2="22" y2="74" stroke="#006A63" stroke-width="1.1" stroke-linecap="round"></line>
+            <line x1="22" y1="26" x2="78" y2="24" stroke="#006A63" stroke-width="1.1" stroke-linecap="round"></line>
+            <line x1="50" y1="48" x2="75" y2="72" stroke="#AE1216" stroke-width="1.3" stroke-dasharray="2.5 1.8" stroke-linecap="round"></line>
+            <line x1="75" y1="72" x2="78" y2="24" stroke="#AE1216" stroke-width="1.3" stroke-dasharray="2.5 1.8" stroke-linecap="round"></line>
+          </svg>
+
+          <!-- Villager Pins -->
+          <button type="button" onclick="selectVillager(&#39;finch&#39;)" class="villager-pin absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-inverse-surface text-light-on-primary border border-light-inverse-primary shadow-md hover:-translate-y-1 transition-transform duration-state-change ease-state-change" style="left: 22%; top: 26%;">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBN2f1B0uIUK6v_qaBsbl7h-v5g0F6gQDaRgIXtcczes74V-zrBk9RYzCIqwM1op2w_pvxhdyG0kAYHsBncvEH3nM65oapb-iBZaM7m-xBcSWdbACA4VzeSQYt-amyP-EjmrCqggp1kg4AU4GQjXawZE1Z_ndKfsdDoGFAzI-YDL2voZ8DY-3PS9mFRHnBxosQRNn_rs06DSUgoeJGOuGNPtxykvrowqcO1F0zLb9j055Egeq6X9BmpLA" alt class="w-7 h-7 rounded-full object-cover">
+            <span class="font-label text-label-md">Finch</span>
+          </button>
+
+          <button type="button" onclick="selectVillager(&#39;astrid&#39;)" class="villager-pin absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-inverse-surface text-light-on-primary border border-light-inverse-primary shadow-md hover:-translate-y-1 transition-transform duration-state-change ease-state-change" style="left: 78%; top: 24%;">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDOO9ZBLxcbu3PUc8DummwvQFWDb5U-KMiyzUT8lq67qngTLpgC1Q3051Vy3wIyl6LsPD-hPRA8Muda0Df_TRg4a0i2-k8k1BXpaiidk5GMi2NJ7J-JMttG8cpcYRQOZ0SIdwL6CXat67suIXuhG7dkwZuBSGX-10B7-tr_divsEozo6lbWVUQEo5hixNQ5pnjTGPMtgbivfw4DI_n-kjZG4sZGLzbo_Waa-Xyt6Tpf5XmPp6PSCfTBZnk" alt class="w-7 h-7 rounded-full object-cover">
+            <span class="font-label text-label-md">Astrid</span>
+          </button>
+
+          <button type="button" onclick="selectVillager(&#39;vera&#39;)" class="villager-pin absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-inverse-surface text-light-on-primary border border-light-inverse-primary shadow-md hover:-translate-y-1 transition-transform duration-state-change ease-state-change" style="left: 50%; top: 48%;">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDY4aVy5aYJDJCsvWLb3vxJn8xTTU0YeaLU1VHakkLgsppCMgKI9Mqk3VGS6ZlPPFq70kXdF83ViklszGPSVEv737dFgz6NSSsbk0kff8vx_EHKUYS_M99c39pLLfnqojgc0yL-t1A5ke4txDRaeymyYC6T8Tjo9EXY0q1-wVX3RkR0AgNWmWsymWqacuWcDavEt6zD_S0LSAOy7IOjZR6EBs9yO3-9HyJlxo91N5nvN-NKNJaIzz8" alt class="w-7 h-7 rounded-full object-cover">
+            <span class="font-label text-label-md">Vera</span>
+          </button>
+
+          <button type="button" onclick="selectVillager(&#39;briggs&#39;)" class="villager-pin absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-inverse-surface text-light-on-primary border border-light-inverse-primary shadow-md hover:-translate-y-1 transition-transform duration-state-change ease-state-change" style="left: 22%; top: 74%;">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrADr5tWP8JGGLy3TatwiF7zM-D7BNMtgpZlaiyuT27cyO2ECil63i4KAyNqsfxt5kz-4itDR1O4Ikg6cNs2R4rlrNttKSYlTd4C4gzvIxlblcPe-6Pt8rmQiHZ4mk52gmGcTmdM7hYEqwv3hJ2_0Yc2-bJcMtLx5Bi8pHWpGwg1hmFOPtyzXl-5hhKSqUOB4wlY9-9zBAQ7bNklHjsF6sOxY2DO3pNySMm6JdcjBhhEBUzH6ymBROHWcOM" alt class="w-7 h-7 rounded-full object-cover">
+            <span class="font-label text-label-md">Briggs</span>
+          </button>
+
+          <button type="button" onclick="selectVillager(&#39;milo&#39;)" class="villager-pin absolute -translate-x-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-light-primary-container text-light-on-primary border-2 border-light-inverse-primary shadow-md hover:-translate-y-1 transition-transform duration-state-change ease-state-change" style="left: 75%; top: 72%;">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCMf0GRuzcMtKYZDXeMPNvjOz1AV9CV7TcZkaYebzmmJcOvwdgBpZeDUHSA-Rue8XCJk6YiM9NMahwUQtOfJAMiNB7liWkq_uw2wG3d2ImNeUZ-PZ3PjRDWsLr4vzFmRD5SKS1Wi3AutVY-9VgQV3Z5-SwySPKRGFBb3kwmbFdeVHwkrM6uTyfzGRlb0KGPKCG9cR8dxMm15iZpHLXz94UnNLb0dqV505HesTD9lBSDwlrjiDlO70q8" alt class="w-7 h-7 rounded-full object-cover border border-light-on-primary">
+            <span class="font-label text-label-md">Milo</span>
+            <span class="w-2 h-2 rounded-full bg-light-error-container" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Right 4 Cols: Selected Villager Dossier -->
+      <aside class="lg:col-span-4 rounded-xl bg-light-inverse-surface/95 border border-light-outline p-gutter-lg shadow-lg flex flex-col justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <img id="dossier-img" src="https://lh3.googleusercontent.com/aida/ALJJyrCMf0GRuzcMtKYZDXeMPNvjOz1AV9CV7TcZkaYebzmmJcOvwdgBpZeDUHSA-Rue8XCJk6YiM9NMahwUQtOfJAMiNB7liWkq_uw2wG3d2ImNeUZ-PZ3PjRDWsLr4vzFmRD5SKS1Wi3AutVY-9VgQV3Z5-SwySPKRGFBb3kwmbFdeVHwkrM6uTyfzGRlb0KGPKCG9cR8dxMm15iZpHLXz94UnNLb0dqV505HesTD9lBSDwlrjiDlO70q8" alt="Tailor Milo" class="w-20 h-20 rounded-lg object-cover border border-light-inverse-primary">
+            <div class="flex flex-col gap-gutter-xs">
+              <span id="dossier-badge" class="inline-flex self-start px-gutter-sm py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-md">Tampered Route</span>
+              <h2 id="dossier-name" class="font-headline text-headline-md text-light-inverse-primary" data-design-text-token="headline-md">Tailor Milo</h2>
+              <p id="dossier-role" class="font-label text-label-md text-light-on-primary-container" data-design-text-token="label-md">Loom Courtyard • Relay #3</p>
+            </div>
+          </div>
+
+          <div class="p-gutter-md rounded-lg bg-light-on-surface/85 border border-light-outline flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-light-inverse-primary" data-design-text-token="label-md">Personality &amp; Behaviour</span>
+            <p id="dossier-trait" class="font-body text-body-md text-light-on-primary-container" data-design-text-token="body-md">
+              Charming and meticulous with fabric counts, yet often lingers near the courtyard lantern post after dusk.
+            </p>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-light-inverse-primary" data-design-text-token="label-md">Active Connections</span>
+            <ul id="dossier-routes" class="flex flex-col gap-gutter-xs font-body text-body-md text-light-on-primary">
+              <li class="flex items-center justify-between p-gutter-sm rounded-md bg-light-on-surface/85 border border-light-outline">
+                <span>Vera → Milo</span>
+                <span class="font-label text-label-md text-light-error-container">Corrupted</span>
+              </li>
+              <li class="flex items-center justify-between p-gutter-sm rounded-md bg-light-on-surface/85 border border-light-outline">
+                <span>Milo → Astrid</span>
+                <span class="font-label text-label-md text-light-error-container">Delayed 4m</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-light-outline">
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" onclick="window.location.href=&#39;../message-transmission/MessageTransmission.html&#39;" class="game-btn-gold w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3.5 rounded-xl bg-light-primary-container text-light-on-primary border-2 border-light-inverse-primary hover:-translate-y-0.5 hover:bg-amber-glow transition-transform duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">send</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Inspect Transmission</span>
+          </button>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom HUD Bar -->
+    <footer class="relative z-10 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-gutter-md px-gutter-md py-3 rounded-xl bg-light-inverse-surface/95 border border-light-outline">
+      <span class="font-label text-label-md text-light-on-primary-container tabular-nums" data-design-text-token="label-md">Active Dispatches: 3 • Tampered Hops: 2</span>
+      <a href="../investigation/Investigation.html" class="font-label text-label-md text-light-inverse-primary hover:underline">Proceed to Investigation →</a>
+    </footer>
+  </div>
+
+  <script data-stitch-original-script="6c625ed580e5d576===../../images/villager_finch.jpg|||382f18aeb8f6eea7===../../images/villager_astrid.jpg|||6e7dd89657f9e89f===../../images/villager_vera.jpg|||70bc53c807377b1b===../../images/villager_briggs.jpg|||d1ab3b3045682383===../../images/villager_milo.jpg">
+    var villagers = {
+      finch: {
+        name: 'Librarian Finch',
+        role: 'Belltower Archive • Origin',
+        badge: 'Verified Origin',
+        badgeClass: 'bg-light-secondary-container text-light-on-secondary-container',
+        img: 'https://lh3.googleusercontent.com/aida/ALJJyrBN2f1B0uIUK6v_qaBsbl7h-v5g0F6gQDaRgIXtcczes74V-zrBk9RYzCIqwM1op2w_pvxhdyG0kAYHsBncvEH3nM65oapb-iBZaM7m-xBcSWdbACA4VzeSQYt-amyP-EjmrCqggp1kg4AU4GQjXawZE1Z_ndKfsdDoGFAzI-YDL2voZ8DY-3PS9mFRHnBxosQRNn_rs06DSUgoeJGOuGNPtxykvrowqcO1F0zLb9j055Egeq6X9BmpLA',
+        trait: 'Methodical archivist who stamps every supply dispatch with a numbered wax cipher before sending.',
+        routes: [['Finch → Vera', 'Verified', 'text-sage-mint'], ['Finch → Astrid', 'Verified', 'text-sage-mint']]
+      },
+      astrid: {
+        name: 'Guard Astrid',
+        role: 'North Gate • Recipient',
+        badge: 'Gate Watch',
+        badgeClass: 'bg-light-secondary-container text-light-on-secondary-container',
+        img: 'https://lh3.googleusercontent.com/aida/ALJJyrDOO9ZBLxcbu3PUc8DummwvQFWDb5U-KMiyzUT8lq67qngTLpgC1Q3051Vy3wIyl6LsPD-hPRA8Muda0Df_TRg4a0i2-k8k1BXpaiidk5GMi2NJ7J-JMttG8cpcYRQOZ0SIdwL6CXat67suIXuhG7dkwZuBSGX-10B7-tr_divsEozo6lbWVUQEo5hixNQ5pnjTGPMtgbivfw4DI_n-kjZG4sZGLzbo_Waa-Xyt6Tpf5XmPp6PSCfTBZnk',
+        trait: 'Strict gate captain who compares incoming lantern counts against the evening patrol log.',
+        routes: [['Finch → Astrid', 'Verified', 'text-sage-mint'], ['Milo → Astrid', 'Delayed 4m', 'text-light-error-container']]
+      },
+      vera: {
+        name: 'Apothecary Vera',
+        role: 'Herb Conservatory • Relay #1',
+        badge: 'Relay Clear',
+        badgeClass: 'bg-light-secondary-container text-light-on-secondary-container',
+        img: 'https://lh3.googleusercontent.com/aida/ALJJyrDY4aVy5aYJDJCsvWLb3vxJn8xTTU0YeaLU1VHakkLgsppCMgKI9Mqk3VGS6ZlPPFq70kXdF83ViklszGPSVEv737dFgz6NSSsbk0kff8vx_EHKUYS_M99c39pLLfnqojgc0yL-t1A5ke4txDRaeymyYC6T8Tjo9EXY0q1-wVX3RkR0AgNWmWsymWqacuWcDavEt6zD_S0LSAOy7IOjZR6EBs9yO3-9HyJlxo91N5nvN-NKNJaIzz8',
+        trait: 'Observant herbalist who brews night-bloom tonics and passes messages along the canal bridge.',
+        routes: [['Finch → Vera', 'Verified', 'text-sage-mint'], ['Vera → Briggs', 'Verified', 'text-sage-mint']]
+      },
+      briggs: {
+        name: 'Ferryman Briggs',
+        role: 'South Pier • Relay #2',
+        badge: 'Pier Clear',
+        badgeClass: 'bg-light-secondary-container text-light-on-secondary-container',
+        img: 'https://lh3.googleusercontent.com/aida/ALJJyrADr5tWP8JGGLy3TatwiF7zM-D7BNMtgpZlaiyuT27cyO2ECil63i4KAyNqsfxt5kz-4itDR1O4Ikg6cNs2R4rlrNttKSYlTd4C4gzvIxlblcPe-6Pt8rmQiHZ4mk52gmGcTmdM7hYEqwv3hJ2_0Yc2-bJcMtLx5Bi8pHWpGwg1hmFOPtyzXl-5hhKSqUOB4wlY9-9zBAQ7bNklHjsF6sOxY2DO3pNySMm6JdcjBhhEBUzH6ymBROHWcOM',
+        trait: 'Gruff but loyal dockmaster who logs every barge arrival by lantern light.',
+        routes: [['Vera → Briggs', 'Verified', 'text-sage-mint']]
+      },
+      milo: {
+        name: 'Tailor Milo',
+        role: 'Loom Courtyard • Relay #3',
+        badge: 'Tampered Route',
+        badgeClass: 'bg-light-error-container text-light-on-error-container',
+        img: 'https://lh3.googleusercontent.com/aida/ALJJyrCMf0GRuzcMtKYZDXeMPNvjOz1AV9CV7TcZkaYebzmmJcOvwdgBpZeDUHSA-Rue8XCJk6YiM9NMahwUQtOfJAMiNB7liWkq_uw2wG3d2ImNeUZ-PZ3PjRDWsLr4vzFmRD5SKS1Wi3AutVY-9VgQV3Z5-SwySPKRGFBb3kwmbFdeVHwkrM6uTyfzGRlb0KGPKCG9cR8dxMm15iZpHLXz94UnNLb0dqV505HesTD9lBSDwlrjiDlO70q8',
+        trait: 'Charming and meticulous with fabric counts, yet often lingers near the courtyard lantern post after dusk.',
+        routes: [['Vera → Milo', 'Corrupted', 'text-light-error-container'], ['Milo → Astrid', 'Delayed 4m', 'text-light-error-container']]
+      }
+    };
+
+    function selectVillager(id) {
+      var v = villagers[id];
+      document.getElementById('dossier-img').src = v.img;
+      document.getElementById('dossier-img').alt = v.name;
+      document.getElementById('dossier-name').textContent = v.name;
+      document.getElementById('dossier-role').textContent = v.role;
+      document.getElementById('dossier-trait').textContent = v.trait;
+      var badge = document.getElementById('dossier-badge');
+      badge.textContent = v.badge;
+      badge.className = 'inline-flex self-start px-gutter-sm py-0.5 rounded-full font-label text-label-md ' + v.badgeClass;
+      var list = document.getElementById('dossier-routes');
+      list.innerHTML = v.routes.map(function (r) {
+        return '<li class="flex items-center justify-between p-gutter-sm rounded-md bg-light-on-surface/85 border border-light-outline"><span>' + r[0] + '</span><span class="font-label text-label-md ' + r[2] + '">' + r[1] + '</span></li>';
+      }).join('');
+    }
+  </script>
+
+
+</body></html>
+
+Waiting for the Vite production build (npm run build) to finish before reporting the final results.
+
+The game has been restyled to match the Dusk Village Map & Dossier design system and switched to the clickable node-map + dossier gameplay flow.
+
+Summary of Changes
+
+Dusk Design Tokens & Typography
+
+index.html & style.css: Loaded Fraunces, Instrument Sans, and Cutive Mono fonts and updated the outer container to the #121613 / #1B1C1E dusk palette with #897267 borders.
+theme.js: Added DUSK_COLORS, DUSK_CSS, and DUSK_FONTS constants matching the Stitch template tokens (#B45309, #D97706, #FFB68E, #006A63, #99EFE5, #AE1216, #FFDAD6, #303032).
+main.js: Updated canvas backgroundColor to #121613.
+
+Shared Floating Dusk Header & Round-State Navigation
+
+DuskHeader.js: Created a shared top HUD across VillageScene, TransmissionScene, and InvestigationScene featuring the 🕯️ VILLAGER home button, level badge, navigation tabs (Village Map, Transmissions, Investigation, and a Chapters level-selector modal for Levels 1–10), plus live score and attempts badges. Switching tabs preserves the active round state.
+
+Clickable Node-Map & Dossier (VillageScene)
+
+VillageScene.js: Replaced walkable exploration with the 2-column Dusk layout:
+Left 8-Column Map Card: Renders a masked cartoon village terrain backdrop with a dusk overlay, directional communication graph edges (teal for dispatch routes, warm amber highlights for the selected villager's incoming/outgoing edges), and clickable villager pill pins scaling across all 10 levels (5–35 villagers).
+Right 4-Column Dossier Card: Displays the selected villager's portrait, role badge (Origin Carrier, Active Relay, End of Line, or Cleared Innocent), personality/behaviour quote, Cutive Mono Received vs Forwarded message memory, clickable Active Connections rows to follow routes directly, plus ⚖️ ACCUSE THIS VILLAGER and 📜 OPEN INVESTIGATION MATRIX actions.
+Footer & Modals: Shows the original dispatch summary, inspected count, ✏️ Change Sentence modal trigger, and Proceed to Investigation →.
+
+Restyled Supporting Scenes
+
+MenuScene.js: Restyled with the Dusk palette, Fraunces title, investigator profile bar, Chapters (Levels 1–10) selector, Investigation History, and How to Play modals.
+TransmissionScene.js: Restyled with DuskHeader, Dusk graph stage, 🔄 REPLAY, INVESTIGATION ▶, and Cutive Mono step playback.
+InvestigationScene.js: Restyled with DuskHeader, Original vs Final comparison strip, paginated In: / Out: evidence cards, paginated 2-column villager grid, 💡 HINT (-50 pts), and ACCUSE CULPRIT ⚖️.
+ResultScene.js: Restyled with Dusk colors, culprit reveal with disguise trait, and chapter progression buttons.
+Verification
+npm run build: Succeeded (24 modules transformed, exited with code 0, output in dist/). (Live browser visual/interactive testing was not run in this session.)
+follow the theme but polish it using assets like a real world game ..not an exact design paper.use any assets you need based on requirements and settup ..keep it polished 
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+Checking built asset output before wrapping up.
+
+The game has been polished into a cohesive Dusk Harbor Mystery presentation using bespoke painted artwork, illustrated villager portraits, rounded shadowed UI surfaces, and live map animations while preserving the Dusk theme palette and typography.
+
+What Was Added & Polished
+
+Bespoke Painted Dusk Art & 8 Character Portraits (public/assets/generated/)
+
+dusk_backdrop.jpg: Twilight harbor-village panorama used behind every scene (MenuScene, VillageScene, TransmissionScene, InvestigationScene, ResultScene) with a vignette and floating lantern motes.
+village_map_terrain.jpg: Hand-painted aerial village map (belltower courtyard, stone plaza fountain, river bridge, cottages, and garden plots) masked cleanly inside the interactive map viewport.
+portrait_1.jpg – portrait_8.jpg: 8 distinct dusk-lit villager character portraits (portrait_1.jpg through portrait_8.jpg) representing archivist, guard captain, apothecary, ferryman, tailor, baker, storyteller, and clockmaker archetypes.
+
+Asset Preloader & Polished Game UI Helpers
+
+assetLoader.js: Preloads the Dusk backdrop, village map, and portraits (preloadGameAssets), and generates crisp anti-aliased circular pin textures (portrait_circle_1..8) and rounded card textures (portrait_card_1..8) via buildMaskedPortraitTextures.
+uiHelpers.js: Adds createDuskBackdrop (twilight vignette + drifting ember motes), drawRoundedPanel (rounded cards with drop shadows and subtle top specular edges), and createPolishedButton (beveled hover/press animations + click SFX).
+
+Scene-by-Scene Visual & Interactive Polish
+
+VillageScene.js:
+Rounded map frame showing village_map_terrain with pulsing warm lantern glow pools at the crossroads and bridge.
+Animated travelling dispatch sparks moving continuously along active communication routes, amber glow & pulsing selection halo around the selected villager pin, and circular portrait pill pins across all 10 levels (5–35 villagers).
+Dossier panel displaying the selected villager's rounded HD portrait, role badge, personality card, Cutive Mono memory box, clickable route hops, and beveled action buttons.
+DuskHeader.js: Upgraded to rounded shadowed pills and rounded chapter cards.
+MenuScene.js, TransmissionScene.js, InvestigationScene.js, & ResultScene.js: Unified with createDuskBackdrop, camera fade-ins, rounded shadowed panels, beveled buttons, and circular/card portraits (including on TransmissionScene nodes, InvestigationScene suspect cards, and the ResultScene culprit reveal).
+Verification
+npm run build: Passed (26 modules transformed, exited with code 0).
+dist/assets/generated: Verified all 10 generated image files (dusk_backdrop.jpg, village_map_terrain.jpg, portrait_1.jpg–portrait_8.jpg) are present in the production build output. (Live browser visual playtesting was not run in this session.)
+expand the screen based on device ..dont make it half hafl within the screen
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+The game now expands edge-to-edge to fill the full device viewport (100vw × 100dvh) across desktops, laptops, tablets, and narrow/portrait screens without letterboxing or fixed-box borders.
+
+Summary of Responsive Changes
+
+Full-Viewport Canvas & CSS
+
+style.css: Changed #game-container from fixed 1280×860 with borders/margins to width: 100vw; height: 100dvh; edge-to-edge.
+main.js: Switched Phaser scale.mode from Phaser.Scale.FIT to Phaser.Scale.RESIZE initialized to window.innerWidth × window.innerHeight.
+
+Responsive Layout Utilities & Adaptive Header
+
+uiHelpers.js: Added getResponsiveMetrics(width, height) for dynamic margins/breakpoints and bindResponsiveResize(scene, getRestartData) to cleanly re-layout any active scene on window resize or orientation change while preserving round state.
+DuskHeader.js: Updated the top bar to span the full viewport width—using a single row on width >= 940 and a compact 2-row layout on narrower screens, with responsive Chapters modal sizing.
+
+Fluid Full-Screen Scene Layouts
+
+VillageScene.js: Map and Dossier panels now expand to fill the full screen side-by-side on width >= 880 (with proportional Dossier spacing for 720p, 768p, 1080p, and 1440p+) and stack vertically on narrow/portrait screens (width < 880).
+InvestigationScene.js: Expands the comparison strip, evidence log cards, and 2-column suspect grid across the viewport, dynamically calculating rows per page from available panel height.
+TransmissionScene.js, MenuScene.js, & ResultScene.js: Scaled graph stages, centered cards, and modal dimensions dynamically to width × height (guarding ResultScene history/audio from re-triggering on window resize).
+Verification
+npm run build: Passed (26 modules transformed, exited with code 0). (Interactive browser testing at multiple viewport sizes was not run in this session.)
+its okie but screen is somewhat blurry ..keep it in high defintionvisuals
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+The game now renders at native HiDPI / Retina physical pixel resolution (window.devicePixelRatio, up to 2.5×) with supersampled typography and high-resolution portrait textures so visuals stay sharp on 125%/150%/200% DPI screens.
+
+What Was Changed for High-Definition Visuals
+
+Native Physical-Pixel Canvas & Supersampled Text
+
+main.js:
+Configured the Phaser canvas buffer to window.innerWidth * dpr × window.innerHeight * dpr with Phaser.Scale.NONE and zoom: 1 / dpr, so the canvas maps 1:1 to physical display pixels while spanning the full CSS viewport (style.css updated in style.css to let Phaser size the canvas cleanly).
+Enabled LINEAR_MIPMAP_LINEAR mipmap filtering and smooth anti-aliased rendering (pixelArt: false, roundPixels: false).
+Wrapped Phaser.GameObjects.GameObjectFactory.prototype.text so all Text objects default to resolution: Math.max(2, dpr) (at least 2× crisp font rasterization).
+Synced game.scale.setZoom(1 / nextDpr) and game.scale.resize(...) on window/DPI changes.
+
+High-Resolution Masked Portrait Textures & HiDPI Camera
+
+assetLoader.js: Increased generated portrait_circle textures to 192×192 and portrait_card textures to 384×384 with imageSmoothingQuality = 'high'.
+uiHelpers.js: Added getViewportSize(scene) and setupHiDpiCamera(scene) (cameras.main.setZoom(dpr).centerOn(width / 2, height / 2)), keeping all layout coordinates in clean logical CSS pixels while rendering at physical DPR sharpness.
+
+Updated All Scenes & Header to HiDPI Logical Coordinates
+
+Updated DuskHeader.js, MenuScene.js, VillageScene.js, TransmissionScene.js, InvestigationScene.js, and ResultScene.js to initialize setupHiDpiCamera(this) and size modals/overlays via getViewportSize(...).
+Verification
+npm run build: Passed (26 modules transformed, exited with code 0). (Live browser visual inspection on a HiDPI display was not run in this session.)
+if you remember the past structre of game..there has to be characters that can go near to the houses of eople and investagte..not directly clicling on it
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+The walkable RPG investigation loop has been restored inside the Dusk Harbor Mystery layout—you now move your investigator character from house to house across the village to interview villagers up close rather than clicking pins remotely.
+
+What Was Updated
+
+Walkable Investigator & House-Anchored Villagers
+
+Player.js: Added frame-rate-independent movement clamped to the village map viewport, directional sprites (player_hero_down/up/left/right), Shift sprint support, walking bob animation, ground shadow, and warm lantern aura.
+Villager.js: Anchored each villager outside their assigned house/landmark (16px gentle courtyard patrol), pausing and facing the player within 78px with a glowing proximity ring, 💬 icon, and Dusk status pill (Nearby, Visited, or Cleared).
+MovementSystem.js: Added WASD / Arrow key movement, Shift sprint, E / Space interaction, and touch/mouse D-pad support.
+
+Proximity-Based House-to-House Investigation (VillageScene)
+
+VillageScene.js:
+Stationed villagers directly outside cottages, the belltower courtyard, the central plaza fountain, and the river bridge on village_map_terrain.jpg.
+No remote clicking: Clicking a distant villager on the map shows a reminder toast to walk closer first. Walking within range shows [E] INSPECT <Name> above your character and enables the 🔍 INSPECT button; pressing [E] / Space unlocks that villager's HD portrait, personality, and Received vs Forwarded testimony in the Dossier panel.
+Before visiting any villager, the Dossier displays an On Patrol field guide (0 of N villagers interviewed). Clicking an unvisited villager in Active Connections pings a beacon on their house so you can walk over to interview them.
+Preserves normalized player position (playerNormPos) and visited notes when switching tabs or resizing the window.
+
+Updated Rules Text
+
+MenuScene.js: Updated the How to Play modal instructions to match WASD / Arrow Keys, Shift Sprint, and [E] / Space house-to-house inspection.
+Verification
+npm run build: Passed (29 modules transformed, exited with code 0). (Live browser playtesting of movement and proximity interactions was not run in this session.)
+the main charcter has to go one the road only ..shoudnt cross the road line..and the chaarcters should stay inside ..when the  ain hracter goes to tehir home and calls them tehy has to come out 
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+The investigator is now strictly constrained to the village roads, and villagers stay inside their homes until you walk up to their doorstep and call them out.
+
+What Was Implemented
+
+Strict Road-Only Movement (RoadSystem & Player)
+
+RoadSystem.js: Mapped 27 connected road segments directly onto the cobblestone and dirt paths of village_map_terrain.jpg (west bridge, central plaza loop, northern belltower lane, south avenue, and east/northeast/southeast lanes) with a tight corridor tolerance (~1.3% of map width) and roadside house-calling coordinates (getHouseAssignment).
+Player.js: Enforces roadSystem.clampToRoad(nextX, nextY) on every step so the investigator glides smoothly along roads and forks without crossing off the road boundary onto grass, water, or buildings.
+
+Villagers Stay Inside & Come Out When Called (Villager & VillageScene)
+
+Villager.js: Implemented a 4-state house AI ('inside' → 'coming_out' → 'outside' → 'going_inside'):
+Villagers begin hidden inside their cottages (🏠 <Name> nameplate above the door and a roadside call-spot ring right outside on the road).
+When called, they say "Coming out!", step out of the doorway, and walk to the porch beside the road to meet the investigator.
+After the investigator walks away down the road (> 95px after a brief delay), the villager returns inside their home (✓ <Name> visited badge).
+VillageScene.js:
+Walking onto a villager's roadside doorstep spot (< 56px) displays [E] CALL <NAME> OUT and activates the 📣 CALL OUT button.
+Pressing [E] / Space (or tapping 📣 CALL OUT) calls the villager out of their house and unlocks their testimony in the Dossier once they step up to meet you.
+MenuScene.js: Updated the How to Play rules to reflect road-only walking and doorstep calling.
+Verification
+RoadSystem Node Check: Verified all 27 road segments and confirmed all 35 house roadX, roadY call spots sit directly on the connected road network (distance === 0).
+npm run build: Passed (30 modules transformed, exited with code 0). (Interactive browser playtesting was not run in this session.)
+lets do it in same way like we have follow the charcter..the map remains same but in zooming way 2d..which makes it feel like real simulation and the whole map is shown in corner to know ehich side we have to go
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+The village map now runs as a zoomed-in 2D follow-camera simulation paired with a whole-map corner minimap, while keeping road-only walking and house-calling intact.
+
+What Was Added
+
+Zoomed-In 2D World & Smooth Follow Camera
+
+VillageScene.js:
+Expanded the playable village world (this.worldBounds, ~1.8× larger than the map viewport, keeping the 16:9 ratio of village_map_terrain.jpg) inside a masked this.worldContainer.
+Added smooth exponential camera follow (camX, camY clamped to world edges) that tracks your investigator along the cobblestone and dirt roads with 2.5D depth sorting (worldContainer.sort('depth')).
+Player.js & Villager.js: Updated both entities to attach all sprites, shadows, lantern glow, call-spot rings, house nameplates, and speech bubbles into worldContainer, scaled proportionally for the zoomed-in 2D view.
+
+Whole-Map Corner Minimap (🗺️ FULL MAP)
+
+VillageScene.js (renderMinimap, updateMinimap):
+Placed a rounded overview minimap in the top-right corner of the map viewport showing the entire village_map_terrain.jpg.
+Displays all house markers (amber for unvisited homes, teal for visited homes, gold for the active Dossier target, plus pulsing pings when locating a connected neighbor via 📍 Locate), a live camera viewport rectangle, and the live investigator position dot so you can always orient yourself and see which direction to walk.
+Verification
+npm run build: Passed (30 modules transformed, exited with code 0). (Live browser playtesting of the zoomed camera and minimap was not run in this session.)
+now polish the hcracters ..chracters has to feel real..moving legs while walkingg ..genarate or take anehare if avaible ..chracter has to looks like rea
+while coming out of home charcters has to come from door ..not randmnly from different sides ..main charcter shouldnt cross the road make it percte
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+Characters now feature smooth animated walking cycles with moving legs and arms, exit exclusively from calibrated cottage doorways, and stay strictly within the painted cobblestone and dirt road lines.
+
+What Was Polished
+
+Painterly Animated Walking Characters (assetGenerator.js, Player.js, Villager.js)
+
+assetGenerator.js: Replaced blocky pixel sprites with 80×104 anti-aliased painterly spritesheets (4 directions × 4 stride frames) for the Detective Hero (player_hero_sheet) and all 8 villager archetypes (npc_sheet_1..8) matching the Dusk portraits—featuring shaded faces, coats, scarves, aprons, glasses/hats, alternating moving legs and boots, and swinging arms.
+Player.js & Villager.js: Wired directional walk animations (_walk_down, _walk_up, _walk_left, _walk_right, speeding up when holding Shift to sprint) and clean idle stances facing the direction of travel or conversation.
+
+Exact Doorway Exits & Strict Feet-Anchored Road Containment (RoadSystem.js)
+
+RoadSystem.js:
+Calibrated 34 road segments directly onto village_map_terrain.jpg (including an 8-point octagonal ring around the central fountain so you walk around the water rather than through it) and tightened the road corridor tolerance to ~0.68% of world width (~10px).
+Calibrated all 11 real cottage/chapel front doorways (HOUSE_DOORS), front porches, and roadside call spots so villagers always open and step straight out of their actual cottage door—never from roofs, side walls, or grass (for Levels 6–10 with >11 villagers, residents share those real doorways and stand side-by-side along the porch).
+Player.js & Villager.js: Anchored sprite origins to the bottom of the boots (setOrigin(0.5, 0.88)) so clampToRoad keeps the investigator's feet strictly inside the cobblestone/dirt edges, and added a subtle doorway light flash when a villager steps out.
+VillageScene.js: Connected the new animated hero/villager sheets and adjusted the floating [E] CALL ... OUT prompt height for the foot-anchored origin.
+Verification
+Visual Grid & Road/Door Calibration: Generated temporary overlay checks against village_map_terrain.jpg to align all 34 road segments and 11 cottage doorways, and verified all 35 Level-10 house assignments sit on the connected road network via Node.
+npm run build: Passed (30 modules transformed, exited with code 0). (Live browser playtesting of walking animations was not run in this session.)
+PUSH INTO GIT
+
+All changes have been committed and pushed to GitHub:
+
+Commit: b91e7cf (Polish VILLAGER Dusk RPG: HiDPI responsive layout, zoomed 2D road-locked world, corner minimap, animated characters, and doorstep AI)
+Scope: 32 files changed, 3962 insertions(+), 1720 deletions(-) (including public/assets/generated/, src/ui/DuskHeader.js, src/utils/assetLoader.js, src/utils/theme.js, src/utils/uiHelpers.js, and updated scenes/entities/systems/logic)
+Remote Push: 80a469d..b91e7cf  main -> main at https://github.com/thuppathiravi7-code/gamejam.git
+Working Tree: Clean (git status --short returned no uncommitted changes).
+add some realistic animals and make water flow thorugh out the river
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+Animated flowing water now runs throughout the river and central fountain, accompanied by realistic animated village animals roaming the pastures, gardens, river, and sky.
+
+What Was Added
+
+Flowing River & Fountain Water (WaterSystem)
+
+WaterSystem.js:
+Traces a Catmull-Rom spline along the full river channel on village_map_terrain.jpg (52 animated current streaks flowing downstream from top-left to bottom-left).
+Automatically hides/fades stream streaks when passing underneath the wooden arch bridge planks (isUnderBridge).
+Renders expanding wake rings around river boulders/stepping stones and animated basin ripples + spray droplets on the central plaza fountain.
+
+Realistic Animated Village Animals (assetGenerator.js, Animal.js, VillageScene.js)
+
+assetGenerator.js: Added painterly 4-frame 64×56 animated spritesheets for 6 village species with moving legs, wings, tails, and shadows:
+Shepherd Dog (animal_dog): 4 striding legs, wagging tail, collar — patrolling near the central plaza.
+Grazing Sheep (animal_sheep): 3 fluffy sheep with stepping hooves grazing in the east/northeast hillside meadows.
+Pecking Chickens (animal_chicken): 3 hens with stepping legs and pecking bobs by the cottage vegetable garden plots.
+Swimming Ducks (animal_duck): 2 river ducks with water wake ripples paddling along the northern and southern river stretches.
+Village Cat (animal_cat): Ginger tabby prowling the northern belltower courtyard.
+Soaring Birds (animal_bird): 2 swallows with 4-frame wing-flap cycles gliding above the rooftops with distant ground shadows.
+Animal.js & VillageScene.js: Implemented 'ground', 'river', and 'sky' movement behaviors, 2.5D depth sorting inside worldContainer, and subtle ambient reactions ("Woof!", "Baa~", "Cluck!", "Meow~", "Quack!") when the investigator walks close.
+Verification
+WaterSystem Node Check: Verified Catmull-Rom spline sampling across [0, 1] and update() execution (52 streams, 1125 px river length at 1440×810).
+npm run build: Passed (32 modules transformed, exited with code 0). (Live browser visual playtesting was not run in this session.)
+adjus the wateer flowiing place
+
+Aligned the river flow spline, bridge underpass, rock wake ripples, and central fountain ripples directly onto the painted water channels of village_map_terrain.jpg:
+
+WaterSystem.js:
+River Channel (RIVER_POINTS): Shifted the upper entry (0.218, 0.005) and lower curve (0.232, 0.682 → 0.208, 0.768 → 0.152, 0.858 → 0.082, 0.942 → 0.036, 0.995) so both the flowing water streaks and the swimming river ducks stay dead-center inside the river banks.
+Bridge Underpass (isUnderBridge): Adjusted bounds (nx: 0.168–0.258, ny: 0.582–0.654) to match the wooden arch bridge.
+Rock Ripples & Fountain Basin: Repositioned RIVER_ROCKS beside actual river stones and centered fountainCenter (0.500, 0.548) inside the stone fountain's water basin.
+Verification
+Visual Alignment Overlay: Verified the updated river curve, bridge box, rock wakes, and fountain basin ring against village_map_terrain.jpg.
+npm run build: Passed (32 modules transformed, exited with code 0). (Live browser playtesting was not run in this session.)
+the side bar should contain use details adn level playing and what he need to find in thi slevel like correct sentence wrong sentece.etc....
+add some random characters roaming around the village like doing theier work ..they doesnt play any role just keep moving and doing their work
+
+Waiting for the Vite production build (npm run build) to finish before finalizing.
+
+Added an always-visible Investigator & Case Briefing section to the sidebar and populated the village with ambient working townsfolk.
+
+What Was Added
+
+Sidebar Investigator, Level & Case Briefing (VillageScene.js)
+
+Added a permanent top Mission Briefing card inside the right sidebar above the villager dossier showing:
+Investigator & Level Details: Player name (GameHistoryManager.getPlayerName()), current level & name (Level X: <Name>), difficulty, live score (🏆 pts), and remaining attempts (❤️).
+What to Find: Side-by-side ✓ Correct (original sentence) vs ⚠ Wrong (final corrupted rumor) in Cutive Mono, plus objective progress (Find who changed 1 word • Homes visited: X/N).
+
+Ambient Working Townsfolk (AmbientTownsfolk.js, VillageScene.js)
+
+Created AmbientTownsfolk using the animated npc_sheet walking sprites (4 directions with moving legs and arms) that patrol and pause to perform village chores without being suspects or interactive:
+3 Garden Farmers tending the inner-west, south-west, and east fenced garden plots (🌾, 🧺, 🌿, 💧).
+Plaza Water Carrier & Sweeper walking loops around the central stone fountain (💧, 🧹).
+East Street Watchman patrolling the cobblestone street (🏮, 🛡️).
+Belltower Caretaker sweeping and tending the northern courtyard (🧹, 🔔).
+Verification
+npm run build: Passed (33 modules transformed, exited with code 0). (Live browser playtesting was not run in this session.)
+make the camera angle some more zoom ..like real simlaution 
+
+Running npm run build now to verify the updated zoomed camera setup compiles cleanly.
+
+Zoomed the 2D village simulation camera closer in VillageScene.js:
+
+Closer street-level camera framing: Standardized worldBounds to 1600×900 in renderMapCard() and scaled this.worldContainer by this.worldZoom (defaulting to Phaser.Math.Clamp(Math.max(mb.w / 560, mb.h / 340), minZoom, 2.45) where minZoom = Math.max(1.35, mb.w / 1600, mb.h / 900)), showing a tight mb.w / worldZoom × mb.h / worldZoom slice of the village around the investigator with larger characters, cottages, and roads.
+Scroll-wheel zoom control: Added a wheel listener on mapHit in buildZoomedWorldContainer() to zoom smoothly between this.minWorldZoom and this.maxWorldZoom (2.75), keeping this.roundState.worldZoom across responsive resizes.
+Synchronized tracking, clicks, and minimap: Updated pointerdown world coordinate mapping (/ this.worldZoom), initial player centering in spawnWalkableCharacters(), smooth camera follow in update(), and the live camera viewport rectangle in updateMinimap() (viewW = mb.w / this.worldZoom, viewH = mb.h / this.worldZoom).
+
+Verification: npm run build succeeded with exit code 0 (33 modules transformed, built in 15.40s); live browser playtesting was not run in this step.
+
+add an plus minus then we can zoom in out zoo mout map based on need not a static vision
+
+Running npm run build now to verify the + / - map zoom controls build cleanly.
+
+Added interactive + / − map zoom controls in VillageScene.js:
+
+Zoom control pill (renderZoomControls()): Added a [ − ] [ 1.7× ] [ + ] bar tucked neatly beneath the corner minimap (or to its left on short viewports) so you can zoom out to a full-village overview (this.minWorldZoom = Math.max(mb.w / 1600, mb.h / 900)) or zoom in up to 2.9× (this.maxWorldZoom = 2.9) for close-up street inspection.
+One-click default reset & state dimming (updateZoomControlsUI()): Clicking the center zoom readout (e.g. 1.7×) resets to this.defaultWorldZoom, and − / + dim automatically when reaching min/max zoom.
+Keyboard & wheel shortcuts: Bound +/=, -/_, 0 (reset) and mouse-wheel scrolling on mapHit to the shared setWorldZoom() helper, keeping the investigator centered, the minimap viewport frame updated, and this.roundState.worldZoom preserved across resizes.
+
+Verification: npm run build exited with code 0 (33 modules transformed, built in 16.09s); live browser interaction was not run here.
+
+deafultely start at 1x
+
+Running npm run build now to verify the default 1.0× zoom startup builds cleanly.
+
+Updated VillageScene.js so the map camera defaults to 1.0× on start (defaultZoom = Math.max(1.0, fitZoom)):
+
+Default 1.0× view: Opens cleanly at 1.0× (or fitZoom only if a display exceeds the 1600×900 world width/height so the map still fills the viewport).
+Full +/- flexibility: You can still zoom in up to 2.9× (Math.max(2.9, defaultZoom + 1.5)) using +, mouse wheel, or keyboard +/=, zoom out to fitZoom for a full-village overview with −, or click 1.0× (or press 0) to reset back to 1.0×.
+
+Verification: npm run build passed with exit code 0 (33 modules transformed, built in 13.54s); live browser playtesting was not run here.
+
+brrakdown every thing in our map as assests then nclude them accordingly ..to increase the quality and after level inceases the map has to increase no of houeses treees based charcters evolving ..is it possbile
+
+Checking the existing modular assets in public/assets/ to evaluate the best approach for an evolving, multi-level map.
+
+Yes — 100% possible, and it directly unlocks the full 10-level progression already defined in levels.js.
+
+Right now, the village uses a single baked image (village_map_terrain.jpg) with 11 fixed house doorways in RoadSystem.js, even though LEVEL_CONFIGS scales from 5 villagers (Level 1) all the way up to 35 villagers (Level 10). Breaking the map into modular sprites fixes visual blur at high zoom and lets the town physically grow every level.
+
+1. Modular Map Asset Breakdown
+
+Instead of one static picture, the village is layered dynamically inside worldContainer:
+
+Ground & Biome Layer (RenderTexture / Tiled Sprites):
+Seamless grass, cobblestone plazas, dirt yards, and riverbeds tiled at crisp native resolution (zero stretching when zoomed to 2.9×).
+Generated Road Graph (Unified Visual + Walkable Physics):
+Modular cobblestone & dirt lane pieces (straight, corner, T-junction, crossroads, bridge) placed alongside RoadSystem.
+Because the visual road tiles and the RoadSystem corridors share the exact same graph coordinates, the player stays 100% on-road on any dynamically generated layout.
+Evolving Cottages & Landmarks (Real 2.5D Depth):
+Multiple distinct building sprites (timber cottage, stone townhouse, apothecary/shop, manor, belltower) placed as individual depth-sorted objects (depth = y) so characters cleanly walk behind roofs and in front of doorways.
+Every spawned house registers its own exact (doorX, doorY) and connected (roadX, roadY) — so Level 10 can spawn all 35 real homes, not just 11.
+Foliage, River & Props Layer:
+Individual depth-sorted pine/oak trees, hedges, wooden fences, wells, market carts, street lanterns (with warm animated glows), flower beds, and animated WaterSystem river sections + wooden bridges.
+Evolving Population:
+Story villagers stay inside their assigned houses until called out at the door.
+Ambient townsfolk (AmbientTownsfolk) and roaming animals (AnimalEntity) scale up smoothly with village size.
+2. How the Village Evolves Across Levels
+Level Tier	Villagers	World Size & Layout	Environment Evolution
+Levels 1–2 (Small Village / Growing Community)	5–7	Compact (~1300×850), single main road	Dense forest edges, few cozy cottages, quiet stream & animals
+Levels 3–6 (Branching Paths → Grand Square)	10–20	Medium (~1900×1150), branching crossroads + town plaza	Stone fountain square, market stalls/carts, stone bridge, busier townsfolk
+Levels 7–10 (Tangled Web → Metropolis Mystery)	22–35	Large (~2600×1600), multi-block district grid	Layered cottages & manors, fewer forest gaps, double bridges, lantern-lit avenues & bustling crowd
+
+The corner minimap and +/− zoom system we already built will automatically adapt to any expanding worldBounds.
+
+3. Art Source Options
+
+Notice you already have modular packs in public/assets/ alongside generated art:
+
+Option A — Bespoke 2.5D Dusk Sprites (Highest Quality & Cohesion): Generate a cohesive set of transparent PNG modular pieces (4–5 house styles, 2–3 tree types, fountain, well, stall, cobblestone/grass tiles, bridge) matching the warm Dusk storybook style of your portraits and current terrain.
+Option B — Existing Kenney Packs + Custom Houses: Reuse props already sitting in public/assets/fantasy-town (174 PNGs like lantern.png, cart.png, fence.png, hedge.png, fountain-*) and public/assets/sketch-town-full (238 PNGs like tree_pine*, well_*), though many of those are angled 3D isometric previews and require careful camera/scale matching to sit cleanly beside top-down roads.
+
+Would you like me to build this evolving modular map system now? If yes, let me know whether you prefer Option A (cohesive bespoke 2.5D Dusk cottages/trees/tiles) or Option B (reusing the existing fantasy-town / sketch-town-full pack pieces).
+
+existing packs are very older and not attarctive i like the thins in the existing map can you breakdown them into asets
+
+Generating 12 matching 2.5D storybook Dusk modular assets (3 cottage styles, belltower chapel, stone fountain, wooden arch bridge, oak & pine trees, market stall, stone well, and seamless meadow grass & cobblestone ground textures) so we can strip clean alpha cutouts and assemble a dynamically evolving map across all 10 levels.
+
+Received cottage_slate; waiting for the remaining generated map assets to finish before extracting transparent PNG sprites.
+
+Generated all 12 modular Dusk village assets; now extracting crisp transparent PNG cutouts into public/assets/village-pack/.
+
+Verified all 12 transparent PNG cutouts and seamless ground tiles; checking scene references to RoadSystem and WaterSystem before building the evolving level generator.
+
+Running npm run build now to verify the new modular VillageBuilder system and level-evolving village assets compile cleanly.
+
+Broke down the Dusk storybook village map style into crisp modular assets and built a level-evolving procedural village system:
+
+1. New Modular Storybook Dusk Asset Pack (public/assets/village-pack/)
+
+Generated and extracted transparent alpha PNG cutouts + seamless ground tiles matching village_map_terrain.jpg, preloaded in assetLoader.js:
+
+Buildings: cottage_terracotta.png, cottage_slate.png, cottage_manor.png, and landmark_belltower.png
+Landmarks & Props: landmark_fountain.png, prop_bridge.png, prop_stall.png, prop_well.png
+Trees & Seamless Tiles: tree_oak.png, tree_pine.png, tile_grass.jpg, tile_cobble.jpg
+2. Evolving Village Builder (VillageBuilder.js)
+Growing World & Road Network: World bounds expand cleanly from 1460×860 (Tier 0 / Level 1 with 5 homes) across 5 expansion tiers up to 2780×1640 (Tier 4 / Level 10 with 35+ unique spaced homes, minimum 199px plot spacing verified across all 37 residential slots), activating southern, eastern market, north-eastern manor, and upper-bridge river districts as levelNumber and villagerCount increase.
+Baked Crisp Terrain + 2.5D Depth Sorting: VillageBuilder.bakeTerrainTexture() renders tiled grass meadows, sandstone cobblestone plazas/avenues, garden footpaths linking every cottage door to the street, and the west valley riverbed into a single crisp canvas texture per level; houses, bridges, trees, stalls, wells, and lanterns render above ground with 1000 + y depth sorting.
+Evolving Population & Environment: Tree counts (24 + tier * 9), animated street lanterns, river bridges (1 → 2), wishing wells, market stalls, roaming animals (buildAnimalSpecs), and working ambient townsfolk (buildWorkerSpecs) scale automatically per tier.
+3. System & Scene Integration
+RoadSystem.js: Accepts dynamicNetwork segments and houseAssignments from VillageBuilder so the investigator remains strictly on generated cobblestone avenues and each villager spawns at/exits their actual cottage doorway (VillagerEntity).
+WaterSystem.js: Accepts custom riverPoints, riverRocks, fountainCenter, and multi-bridge bridgeZones so river currents flow under both bridges and fountain water shimmers directly above vp_fountain.
+AmbientTownsfolk.js: Updated workBadge depth (1060 + this.y) so worker task icons stay above taller multi-tier maps.
+VillageScene.js: Wired VillageBuilder.build() into renderMapCard(), spawnAmbientAnimals(), spawnAmbientTownsfolk(), and renderMinimap() (so the corner minimap renders the live level-specific village layout, starting the player on the main bridge at nx: 0.16, ny: 0.545).
+
+Verification: npm run build exited with code 0 (34 modules transformed, built in 15.46s); live browser playtesting across Levels 1–10 was not run here.
+
+https://github.com/Gopichand-Kadiyala/Villager-Game analyse the repo ..and backend in this repo is our main requirement and we need to complile frontehnt graphics and design for it using our existing way og graphics ..the things remain same but the way of executin has to be changed firstly examine the bavckend and frontent in it and include the backend into our project then pukll any info reuired from frontend part ..then lets plan according to how do we need to change the frontrnt to connect it with backend we pulled
+
+Cloning https://github.com/Gopichand-Kadiyala/Villager-Game to inspect its backend and frontend structure.
+
+Listing the backend and frontend files in the cloned Villager-Game repository.
+
+Added server/, backendApi.js, and vite.config.js (/api proxy) to the project; running npm --prefix server install now.
+
+Installing server/ dependencies (express, mongoose, cors, dotenv) now.
+
+Verified the pulled backend server responds cleanly on GET /api/health ({"ok":true,"mongoConnected":false,"mode":"local-json"}); waiting for npm run build to finish before presenting the integration plan.
+
+Pulled and verified the backend from https://github.com/Gopichand-Kadiyala/Villager-Game inside this project, audited both its backend and frontend execution rules, and prepared the plan to connect our Dusk frontend to it.
+
+1. Backend Integrated & Verified Now
+
+Added the full Express + Mongoose + JSON-fallback backend from the reference repository into the workspace:
+
+Server core: server/index.js, server/package.json, server/.env.example
+Persistence layer: server/db/store.js, server/models/Player.js, server/models/GameHistory.js (auto-uses MongoDB via MONGODB_URI, or falls back seamlessly to server/data/fallback-db.json)
+REST routes (server/routes/apiRoutes.js):
+GET /api/health → { ok, mongoConnected, mode }
+POST /api/players/session ({ username }) → creates/fetches Player profile + last 10 GameHistory entries
+GET /api/players/:username/history → player profile + run history
+POST /api/scores ({ username, routeMode, levelReached, score, villainsCaught, innocentsEliminated, cleanDeliveries, won, endReason }) → updates career totals, best score, highest level, and writes run history
+GET /api/leaderboard → top 10 players sorted by bestScore, highestLevel, gamesWon
+Frontend API bridge & proxy: src/api/backendApi.js, vite.config.js (/api → http://127.0.0.1:4000), and root npm scripts (server, dev:server, install:server) in package.json.
+
+Live check results:
+
+npm --prefix server install installed all server packages (exit 0).
+Local probe of GET http://127.0.0.1:4000/api/health returned {"ok":true,"mongoConnected":false,"mode":"local-json"}.
+npm run build passed (exit 0, 34 modules transformed, built in 14.62s).
+2. What Was Extracted from the Reference Frontend
+
+Comparing the reference repo's src/ against our current Dusk frontend revealed three gameplay & contract differences required for clean backend integration:
+
+Modes (routeMode required by POST /api/scores & GameHistory):
+min_hops_exit (Branching Deduction): Villagers each suggest 2–3 next neighbors, rotating green Receiver exits (receiverAcceptsFrom), minHops (2–5), dispatch budget (sendsLeft), Safe villager tracking (safeVillagerIds on clean deliveries), and 1–4 sequential traitors (targetTraitors) across levels.
+n_minus_1 (Classic N−1 Challenge): Cover N−1 villagers while skipping 1 suspect (1 clean delivery + banish culprit).
+Trait-Specific Message Mutations & Diff Clues:
+In the reference repo (traits.js), each non-honest trait mutates the message in its own signature way (forgetful drops the last word, exaggerator prepends "Extremely important: ", whisperer lowercases, reverser reverses words, confused swaps middle words, etc.)—and honest villagers can never be chosen as villains (villain.js).
+describeTextDiff(original, received) in InvestigationScene.js turns those mutations into concrete textual diff clues for deduction.
+Structured Scoring & History Metrics (scoring.js + ResultScene.js):
+Backend expects villainsCaught, innocentsEliminated, cleanDeliveries, routeMode, levelReached, score, won, and endReason — persisted atomically alongside localStorage fallback.
+3. Plan to Adapt Our Existing Dusk Frontend to the Pulled Backend
+
+All existing Dusk graphics, hi-DPI rendering, road-only walking investigator (Player), door-exiting villagers (VillagerEntity), flowing WaterSystem, roaming AnimalEntity, working AmbientTownsfolk, evolving modular VillageBuilder map, and +/− 1.0× camera zoom stay intact while changing how the game executes underneath:
+
+Upgrade Game Logic Engine (preserving modular VillageBuilder compatibility):
+Adopt seeded winnable graph generation + routeMode (min_hops_exit & n_minus_1), trait-specific corruption signatures, Safe tracking, sequential traitors, bridgeVillagerConnections(), and scoring.js formulas — mapped onto our real village villager/door entities and VillageBuilder houses.
+Connect MenuScene.js to Backend:
+Add live server/DB status pill via backendApi.getHealth() (MongoDB Connected / Server Online (Local DB) / Offline Mode).
+Add routeMode switcher (Branching Deduction vs Classic N−1 Challenge).
+Sync player name edits via backendApi.ensureSession(username) (keeping Dusk modal & header styling).
+Upgrade Investigation History modal to pull server GameHistory via backendApi.getPlayerHistory() and add a Dusk-styled Leaderboard modal fed by backendApi.getLeaderboard().
+Update VillageScene.js, TransmissionScene.js, and InvestigationScene.js Execution:
+Walk along cobblestone avenues to build/verify routes (min_hops_exit choices & green Receiver exits, or n_minus_1), call villagers out of real doorways to inspect Safe/Suspect status & trait clues, watch animated message packets travel across cottages & bridges, inspect describeTextDiff() mutation clues, and banish traitors (tracking villainsCaught, innocentsEliminated, cleanDeliveries, sendsLeft).
+Sync Run Outcomes in ResultScene.js:
+Automatically post every completed/failed run to backendApi.submitScore(...), show real MongoDB/Local-Server/Offline sync confirmation, keep GameHistoryManager local cache synced, and pass full run stats + routeMode to next-level/retry transitions.
+
+Would you like me to proceed with implementing this plan across all 5 Dusk scenes & gameLogic/ modules now? (Also let me know if you want both Branching Deduction (min_hops_exit) + Classic N−1 Challenge toggle from the reference repo, or only one of them.)
+
+yeah do it ..till now the backend depended upon static ui ..now we are making visuals and real world phase to it ..
+
+Running npm run build and verifying all 10 campaign levels across both Branching Deduction (min_hops_exit) and Classic N−1 modes now.
+
+Logic verification passed across all 20 configurations (Levels 1–10 × both modes); waiting for npm run build to finish.
+
+Wired the full backend and campaign deduction engine into the 2.5D Dusk village frontend:
+
+1. Backend-Aligned Game Logic (src/gameLogic/)
+random.js & levels.js: Added deterministic seeded campaign setup (createCampaignRound) supporting both min_hops_exit (Branching Deduction) and n_minus_1 (Classic N−1 Challenge), rotating green Receiver exits (rotateExits), canLevelContinue(), and scaling targets across Levels 1–10 (6 → 24 homes, 2–5 min hops, 1–4 sequential traitors).
+traits.js: Implemented 29 personality traits (honest + 28 deterministic text mutation signatures via applyTrait()) and describeTextDiff() for exact clue analysis.
+villagers.js, villain.js, transmission.js, & scoring.js: Built directed town suggestion graphs, strict isValidRoute() / validateTransmissionRoute(), extendRouteToExit(), buildRouteFromStarter(), sequential traitor respawnVillain() (never picking honest), bridgeVillagerConnections(), and backend scoring formulas (calculateCleanDeliveryScore, calculateVillainCatchScore, calculateLevelClearBonus, calculateAccuracy).
+2. Dusk Scenes Connected to Backend & Real-World Walk Phase
+MenuScene.js & DuskHeader.js: Added live backend health badge (MongoDB Connected / Server Online (JSON DB) / Offline Mode), Dusk player name modal synced via backendApi.ensureSession(), Branching vs Classic N−1 mode switcher, server Leaderboard modal (GET /api/leaderboard), and server History modal (GET /api/players/:username/history).
+VillageScene.js & Villager.js: Kept the evolving modular VillageBuilder map, flowing river, animals, workers, 1.0× + +/− zoom, corner minimap, road-only walking Player, and doorway-exiting VillagerEntity, while adding Green Exit (★), Safe (✓), Route Hop (#1, #2...), and Banished (✗) house markers plus interactive route drafting (+ Add Hop, Auto Exit, Undo, suggested neighbor linking, editable dispatch message, and Dispatch).
+TransmissionScene.js: Animates hop-by-hop courier travel across the village graph, awards clean delivery points, marks route villagers SAFE ✓, rotates Green Exits, or alerts tampered dispatches with describeTextDiff() clues.
+InvestigationScene.js: Displays clueHistory comparisons + diff clues alongside a filtered suspect lineup (Route/Clue vs All Active) with Safe badges, trait hints, and Banish Suspect supporting multi-traitor respawns & life tracking.
+ResultScene.js: Submits run metrics (routeMode, levelReached, score, villainsCaught, innocentsEliminated, cleanDeliveries, won, endReason) via backendApi.submitScore() alongside GameHistoryManager local storage.
+3. Verification & Running Locally
+Campaign engine test: Verified all 20 configurations (Levels 1–10 × both min_hops_exit and n_minus_1 modes) initialize winnable, routable graphs (exit 0).
+Backend API smoke test: Probed GET /api/health, POST /api/players/session, POST /api/scores, GET /api/leaderboard, and GET /api/players/:username/history (HEALTH=True SESSION=VerifyTester SCORE_SAVED=True LB_COUNT=1 HIST_COUNT=1).
+Frontend bundle: npm run build passed (exit 0, 36 modules transformed, built in 40.89s). (Live browser UI playtesting was not run in this step.)
+
+To run the full stack locally, start the backend in one terminal (npm run dev:server) and the frontend in another (npm run dev).
+
+the map run is the whole screen and remaning everything are transprent otions over the screens no special sections for each 
+
+Running npm run build now to verify the full-screen village map and translucent floating HUD compile cleanly.
+
+Converted VillageScene.js so the village world runs across the entire full screen (width × height edge-to-edge), with all controls floating as translucent glass overlays on top:
+
+Full-Screen Live Map (renderFullScreenMap): Removed all dedicated sidebars, footers, and split cards so the cobblestone streets, river, modular cottages, trees, animals, and working townsfolk fill 100% of the viewport; scaled VillageBuilder.getWorldBounds() (1960×1120 up to 2960×1720) in VillageBuilder.js so the camera starts cleanly at 1.0×.
+Translucent Top-Left Mission & Route HUD (renderFloatingMissionHud): Floating semi-transparent glass card (0.72 alpha) displaying player/level status, current dispatch (✏️ Edit), latest mutation clue, drafted route strip, and quick action pills (⚡ Auto Exit, ↩ Undo, ✕, 🚀 Dispatch, ⚖️ Accuse).
+Translucent Top-Right Minimap & Zoom Pill (renderMinimap, renderZoomControls): Floats cleanly over the top-right corner of the map (0.78 alpha) with [ − ] [ 1.0× ] [ + ].
+Context Floating Villager Inspector (renderFloatingInspector): Collapses into a small ★ PING GREEN EXITS chip while patrolling on foot, and opens a compact semi-transparent glass card at the bottom-right (0.82 alpha) only when inspecting a villager at their door (with ✕ to dismiss back to full-screen view).
+Floating Bottom Controls & Translucent Header: Translucent D-pad (0.56 alpha), centered 📣 CALL OUT [E] pill, and translucent header pills in DuskHeader.js (0.78 alpha).
+
+Verification: npm run build exited cleanly with code 0 (36 modules transformed, built in 13.62s); live browser visual playtesting was not run in this step.
+
+now usw the charcters in public folder and dump them into th egame make them fell alive ...on every home the name and picture of home pwner in a round pin type point
+
+Extracting transparent full-body sprites and round headshot avatars for all 15 characters from public/ into public/assets/characters/.
+
+Refining head framing and ground-crop cleanup for the 15 extracted character sprites and round avatars.
+
+Confirmed all 13 unique villager skins from public/ populate the town; waiting for npm run build (37 modules transformed) to finish.
+
+Integrated all 15 unique characters from public/ into the game with transparent body cutouts, circular portraits, lively motion, and round homeowner pins on every house:
+
+1. Extracted Transparent Sprites & Round Headshot Avatars (public/assets/characters/)
+Extracted clean full-body transparent PNG cutouts (char_<slug>.png) and circular 192×192 headshot badges (avatar_<slug>.png) for Hero.jpeg, Villain.jpeg, and all 13 villager/worker characters (boy normal, boy working, cute girl, farmin girl, lady 1, lady 2, old man, slacve men, slave 2, small boy, soldier, village head, women working).
+Registered and preloaded all characters in assetLoader.js and assigned unique characterSlug profiles to villagers in villagers.js and workers in VillageBuilder.js.
+2. Lively Procedural Animation (characterMotion.js)
+Player.js: Uses char_hero with direction-aware flipX, bouncy stride gait (originY modulation + lean + squash-and-stretch), cobblestone dust puffs (spawnStepDust), dynamic contact shadow, and idle breathing.
+Villager.js: Uses each villager's assigned char_<slug> cutout, stepping out of the front doorway with stride dust, a wave hop when addressed, breathing while outside, and speech replies.
+AmbientTownsfolk.js: Ambient street workers walk with bounce/dust and bobbing task icons using real public/ worker characters.
+3. Round Homeowner Pin & Portrait Sync Across All Scenes
+Round Map Pins (Villager.js, VillageScene.js): Every cottage displays a pointed circular map pin holding that homeowner's round avatar (ownerPinAvatar) and name pill underneath (color-coded for Green Exits ★, Safe ✓, Route Hops #1..#N, Banished ✗, and Range Highlight); clicking the pin directly pings or summons that homeowner.
+Unified Portraits: TransmissionScene.js, InvestigationScene.js, and ResultScene.js (including avatar_villain emblem on culprit reveal) now use the matching public/ character portraits.
+
+Verification: Verified all 13 unique characterSlug assignments in Level 10 (exit 0), and npm run build exited cleanly with code 0 (37 modules transformed, built in 15.71s). (Live browser visual verification was not run in this step.)
+
+the main game logic is ..we have to send meesage to some edn use or village headmen through the villagesrs..one of them is villain so we need to kill him ...we need to select the villagers one by one to complete the tarnsmission path ..backend has logic for it follow it and implement them using our real world vosual ui
+
+Running npm run build and verifying all 20 campaign levels alongside the shared accusation logic (resolveAccusation)—waiting for the build/test command to finish.
+
+Implemented the full backend-aligned core gameplay loop inside the 2.5D Dusk village map:
+
+Key Changes
+
+Physical Village Headman (End-User / Receiver) (VillageScene.js, assetLoader.js, VillageBuilder.js)
+
+Reserved village_head exclusively for the Village Headman/Receiver (char_village_head + avatar_village_head), replacing the village_head ambient worker in VillageBuilder.js (tier >= 3) with lady_2.
+Spawned the physical 👑 HEADMAN (END USER) NPC in the Central Plaza with idle motion (applyAliveMotion), a pulsing emerald ring when the route is valid, a direct click handler calling executeDispatch(), and a glowing emerald arrow + animated courier spark from the final route hop straight to the Headman in drawNetworkEdges() / spawnRouteSparks().
+
+One-by-One Interactive Villager Path Selection (VillageScene.js, Villager.js)
+
+Clicking any villager pin, cottage door, or doorstep ring calls the villager out, inspects them, and runs handleVillagerRouteClick():
+Click a starter villager to begin the route; valid forward neighbors along suggests highlight in cyan (statusMeta.isValidNext -> cyan ring in Villager.js and ➔ cottage tags).
+Click the last hop (or use ↩ UNDO LAST in the inspector) to undo; clicking an unlinked villager shows valid suggested next names, and N_MINUS_1 mode enforces the getRequiredHopCount() cap.
+Keyboard walking (WASD / Arrows) and [E] cottage door callouts remain functional alongside direct map clicking.
+
+Shared Villain Kill / Banish Resolution (accusation.js, VillageScene.js, InvestigationScene.js)
+
+Extracted resolveAccusation(roundState, accusedId) into src/gameLogic/accusation.js to handle traitor catch scoring (calculateVillainCatchScore), eliminateVillager, bridgeVillagerConnections, respawnVillain, rotateExits, innocent life loss, and win/loss endReason states.
+Refactored InvestigationScene.handleBanish() to use resolveAccusation().
+Updated the Village Map Inspector (updateDossier() / handleInspectorAccuseOrClues()) to switch its secondary button to ⚔️ KILL VILLAIN once clueHistory.length > 0 for non-safe active suspects, opening confirmKillVillager() and executing executeMapKill() right on the map.
+Verification
+npm run build succeeded (38 modules transformed, outputting dist/index.html, dist/assets/index-D9Pm-30T.css, dist/assets/index-Di7SpFhl.js).
+Verified all 20 campaign configs (createCampaignRound(1..20)) and resolveAccusation() outcomes (win, continue_innocent, caughtTraitor) via Node (PASS: 20 campaign configs & resolveAccusation verified).
+Interactive browser rendering and click-through playtesting were not executed in this turn.
+characters are not visible and village head men should be at one end
+
+Checking character sprite transparency bounds before resizing and repositioning the characters and Village Headman.
+
+Running npm run build to verify the updated character visibility, scaling, and East-End Village Headman placement.
+
+Running final build output and campaign level verification.
+
+Fixed both issues:
+
+1. Made All Characters Clearly Visible
+Kept villagers outside on their cottage porches (Villager.js): Previously every VillagerEntity spawned hidden (state = 'inside', visible = false, alpha = 0) and walked back inside after 1.4s whenever the player was more than 125px away. Active villagers now spawn visibly on their front porch (porchX, porchY, state = 'outside', visible = true, alpha = 1) with idle breathing and facing animations, hiding only if isEliminated becomes true.
+Scaled up character sprites & raised portrait pins (Villager.js, Player.js, AmbientTownsfolk.js): Increased cutout scales from 0.25–0.29 to 0.38 (villagers), 0.42 (player courier), 0.36 (ambient workers), and 0.44 (Village Headman), and raised house portrait pins (pinY = doorY - 78) and speech/work badges so pins sit above character heads.
+2. Moved the Village Headman to the East End
+East-End Receiver placement (VillageBuilder.js, VillageScene.js):
+Always connected P_E -> EAST_1 from Tier 0 so the main east avenue extends cleanly even on Level 1.
+Computed headmanPos at the eastern road terminus per town tier (EAST_1 for tiers 0–1, EAST_2 for tier 2, EAST_END for tiers 3–4), placing 👑 HEADMAN (END USER) at the far east end opposite the courier's west-bridge start (nx = 0.16).
+Added an emerald Headman dot + gold outline ring to the corner minimap in updateMinimap() so the East-End receiver is always easy to locate.
+Verification
+npm run build passed (38 modules transformed, dist/assets/characters count: 30 files copied).
+Campaign round generation passed across all 20 levels (PASS: 20 campaign levels verified).
+Live browser visual inspection was not executed in this turn.
+when i click on start ivestigation ..game not tsrating
+
+Started the Vite dev server and opened http://localhost:5173/ in Chrome to test clicking START INVESTIGATION and inspect any runtime console errors or rendering issues.
+
+Checking browser runtime logs when clicking START INVESTIGATION in headless Edge.
+
+Found and fixed a ReferenceError: mx is not defined inside VillageScene.js caused by three misplaced minimap snippet injections; waiting for headless Edge verification to confirm clean startup.
+
+Running the final npm run build after removing the temporary startup check and fixing VillageScene.js.
+
+Fixed the startup crash preventing START INVESTIGATION ▶ from launching the village map:
+
+Root Cause & Fix (VillageScene.js): Headless Edge runtime logs (VillageScene.js:295) caught Uncaught ReferenceError: mx is not defined. An earlier multi-location replacement on const viewW = mb.w / this.worldZoom; had also injected the minimap Headman marker snippet into setWorldZoom(), spawnWalkableCharacters(), and update(), where mx is out of scope. Removed those three misplaced blocks while keeping the minimap Headman marker inside updateMinimap().
+Verification:
+Verified VillageScene startup in headless Microsoft Edge with zero JavaScript console errors (Phaser v3.90.0 canvas rendered).
+Ran npm run build after the final edit (38 modules transformed, exited cleanly with code 0).
+Interactive manual mouse click-through in a visible browser window was not run after reverting the temporary ?autostart=1 query hook in MenuScene.js.
+still those charcters are invisible
+
+Inspecting live Phaser renderFlags, container membership, and texture source dimensions in headless Edge.
+
+Applied the parentContainer collision fix across Player.js, Villager.js, and AmbientTownsfolk.js; capturing a verification screenshot of VillageScene in headless Edge.
+
+Characters are now rendering on the map—waiting for the final npm run build check to finish.
+
+Found and fixed the root cause making characters invisible:
+
+Root Cause
+In Player.js, Villager.js, and AmbientTownsfolk.js, the constructors assigned this.parentContainer = parentContainer; before calling parentContainer.add([..., this, ...]).
+parentContainer is a reserved Phaser GameObject property: inside Phaser's Container.addHandler, if gameObject.parentContainer is already truthy, it immediately calls gameObject.parentContainer.remove(gameObject)—which ejected Player, every VillagerEntity, and every AmbientTownsfolk sprite out of worldContainer.list (idx: -1) while leaving only shadows, pins, and headmanSprite visible.
+Fix
+Renamed the stored container reference from this.parentContainer to this.worldLayer in Player.js, Villager.js, and AmbientTownsfolk.js (used by spawnStepDust()).
+Verification
+Verified visually via a headless Microsoft Edge screenshot (village_fixed.png) of VillageScene: the Hero courier on the bridge, homeowners (Xena, Fiona, Milo, Bob, etc.) standing in front of their cottages beneath their round portrait pins, ambient workers around the plaza/roads, and 👑 HEADMAN (END USER) at the far east road end all render cleanly with zero console errors.
+Ran npm run build after the final cleanup edit (38 modules transformed, exited with code 0).
+charcter moving by being in like png ..add motion to charcters like legs moving while walking ..charcters shoud feel like real
+
+Analyzing the lower-body silhouettes across all 15 character PNGs so the articulated leg-stride and arm-swing animation generator fits every character cleanly.
+
+Testing the new multi-frame articulated leg-stride and arm-swing spritesheet animations in headless Edge and capturing a verification screenshot.
+
+Raised the Headman and villager portrait pins clear of character heads and am waiting for the final npm run build check to finish.
+
+Replaced static PNG cutouts with articulated multi-frame character animation so every character strides with moving legs, swinging arms, breathing idle poses, and expressive talk motions:
+
+Key Changes
+
+Articulated Spritesheet Generator (characterAnimator.js)
+
+Added buildAnimatedCharacterSheets(scene) and getAnimatedCharacterKey(scene, slugOrKey) to slice each of the 15 public/assets/characters/char_*.png cutouts by measured opaque body metrics (legCx, torsoCx, hipY, shoulderY, and trouser gap detection).
+Generates an 11-frame spritesheet (charanim_<slug>) and registers three Phaser animations per character:
+_idle (frames [0, 1, 0, 2], 4 fps): gentle breathing, weight shift, and micro head tilt.
+_walk (frames [3..8], 11 fps): 6-frame double-stride walk cycle with opposite forward/back leg swing, passing foot/knee lift, darkened rear-leg depth shading, counter-swinging arms, and stride bounce (or hem sway + stepping feet underneath for robed/dressed characters).
+_talk (frames [0, 9, 10, 9], 6 fps): conversational gesture and bounce when greeting or working.
+
+Animated Entities & Pin Spacing (Player.js, Villager.js, AmbientTownsfolk.js, VillageScene.js)
+
+Wired Player, VillagerEntity, AmbientTownsfolk, and 👑 HEADMAN to use charanim_<slug> animations instead of tilting static PNGs (anims.timeScale scales up automatically while sprinting).
+Raised the Headman's label pin (hmPinY = hy - 124) and villager cottage pins (pinY = doorY - 92) so portrait badges clear character faces cleanly.
+Verification
+Verified charanim_* generation and striding walk frames visually via a headless Microsoft Edge screenshot (village_animated.png) with zero console errors.
+Ran npm run build after the final pin-height edit (39 modules transformed, exited with code 0). Live browser re-capture after that final pin-height adjustment was not run.
+decrease the charcter size ..and it has to turn to the side it s going ..and as we know before ,,home charcters shouls stay inside the home and has to cme out after player calling them ..sam elike before and the analysethe remianing sections and options then add required oprions for backendlogic implentation ..the core idea is ..there will be a person selcting people to send message to the village head ..now he has to pick persons by excluding the person who manipulates the message ..after selcting certain village when user clicks on diaptch the messaging has to start ..the essage animation sjould come like something is going in path same sselcted before ..if there is villain within the sected path persons then one life is gone usr has to play again ..like that three lifes will be given ...analyse this and plan according to it
+
+I analyzed the remaining scenes, character sprites, and backend integration and prepared implementation_plan.md.
+
+Key Decisions to Confirm Before Implementing
+Doorway Rule vs. Route Clicking: In the plan, homeowners stay indoors until you walk near their road spot (< 76px) and call them out ([E] / nearby click), and once met/inspected you can also click their pin directly to assemble/undo routes. Let me know if you prefer strictly requiring walking to a cottage every time you add it to the route, or allowing remote pin clicks after meeting them.
+In-Map Dispatch & 3-Life Rule: Clicking Dispatch (or Headman) will animate the message hop-by-hop directly across the village cottages on the live map instead of switching away to TransmissionScene (which becomes a Replay/Log view), and any dispatch passing through the hidden villain will deduct 1 of 3 lives (lives <= 0 ends the round in Defeat).
+
+Click Proceed on the plan card (or tell me any adjustments) and I will implement all changes.
+
+Implementation Plan
+Proceeded with
+Implementation Plan
+
+Waiting for npm run build and the 3-life dispatch & campaign logic tests to finish.
+
+Capturing a verification screenshot in headless Edge to confirm character scale, facing direction, indoor cottages, and Headman pin placement.
+
+Screenshot verified clean layout and proportions—waiting for the final npm run build check to finish.
+
+Implemented the approved plan cleanly across all characters, doorway mechanics, live in-map message animation, and the 3-life villain rule:
+
+1. Smaller Characters & True Directional Facing
+Added NATIVE_FACING_LEFT and getSpriteFlipForFacing(slugOrKey, wantsFacingLeft) in characterAnimator.js so every character sprite (regardless of whether its source PNG faces left or right) turns accurately toward its movement or conversation direction.
+Reduced character scales across Player.js (0.28), Villager.js (0.26), AmbientTownsfolk.js (0.25), and the Village Headman in VillageScene.js (0.30, hmPinY = hy - 96) to match cottage and road proportions.
+2. Indoor Cottage Call-Out Flow Restored
+Villager.js: Homeowners start indoors (state = 'inside', hidden) until the player walks near their cottage (dist < 76px) and calls them out ([E] / nearby click). They stride out from doorX, doorY to porchX, porchY, face the player, share their clue, and walk back indoors (1600ms delay) when the player moves away (dist > 135px).
+Already-met (inspectedIds) villagers can also be clicked directly on their cottage pins to build/undo routes quickly.
+3. Live In-Map Message Animation & 3-Life Villain Rule
+dispatch.js: Added shared resolveDispatchOutcome(roundState, tx) to resolve arrivals once (tx.processed guard):
+Villain inside path (tx.corrupted): Deducts 1 of 3 lives (roundState.lives -= 1), records the mutated clue in clueHistory, and ends in Defeat (ResultScene) if lives <= 0, or lets the player retry another route excluding the villain while lives > 0.
+Clean path (!tx.corrupted): Awards delivery score, marks route villagers SAFE ✓, rotates exits, and finishes on targetCleanDeliveries.
+VillageScene.js: Updated executeDispatch() and added animateDispatchAlongMap() so clicking 🚀 Dispatch (or 👑 HEADMAN) locks controls and flies an animated ✉️ carrier hop-by-hop across the selected villagers straight to the 👑 Village Headman while showing each forwarded hop banner (❤️❤️❤️ displayed live in the Mission HUD).
+TransmissionScene.js: Refactored to use resolveDispatchOutcome() so viewing the Transmissions tab acts as a clean dispatch replay/log view without double-scoring or double-deducting lives.
+Verification
+npm run build passed after all edits (40 modules transformed, exit code 0).
+Automated Node test passed (PASS: 20 levels + 3-life dispatch & accusation verified), verifying all 20 campaign configs, 3-life countdown (3 -> 2 -> 1 -> 0 loss), processed idempotency guard, and resolveAccusation().
+Verified initial VillageScene layout, reduced character sizing, directional facing, indoor villagers, Headman pin clearance, and ❤️❤️❤️ HUD via a headless Microsoft Edge screenshot (village_v2.png) with zero console errors. Interactive browser click-through of the in-map Dispatch tween animation was not run in a live window.
+after clicking dipatch it has to sho wwhether we failed or succesd just like in git repo ,,check it again and implement result showing kenthod
+
+Implemented the reference repo's dispatch arrival reaction bubbles and full result modal in VillageScene.js; waiting for npm run build and dispatch verification to finish.
+
+Implemented the reference repo's arrival reaction and dispatch result display directly in VillageScene.js:
+
+Key Changes
+
+Headman Arrival Reaction (showHeadmanReactionBubble)
+
+Matches TransmissionScene._handleArrival() in the reference repo: when the animated ✉️ arrives at the East-End 👑 Village Headman, an emerald pulse + "Got your message! ✓" bubble appears on clean arrival, or a crimson pulse + camera shake + "Wait... what?!" bubble appears when a hidden villain manipulated the message.
+
+Full Dispatch Result Modal (showDispatchResultModal)
+
+Opens centered over the map immediately after arrival, clearly displaying whether the dispatch Succeeded (✓ DISPATCH SUCCEEDED! (+X PTS)) or Failed (✗ DISPATCH FAILED — MESSAGE CORRUPTED! (−1 ❤️)).
+Shows:
+Full selected path (Dispatcher → Villager 1 → ... → 👑 Headman)
+Side-by-side Original Message Sent vs Arrived at Village Headman
+Diff clue (describeTextDiff), SAFE ✓ / cleanDeliveries progress, and remaining hearts (❤️❤️❤️)
+Action buttons:
+Corrupted (lives > 0): ⚖️ INVESTIGATE CLUE (opens InvestigationScene.js) or ↺ RETRY PATH ON MAP
+Clean (clean_continue): CONTINUE ON MAP ▶
+Terminal (won / lost): 🏆 VIEW CHAPTER VICTORY ▶ / 💀 VIEW RESULT SUMMARY ▶ (auto-advances to ResultScene.js after 2.2s if not clicked first).
+Verification
+npm run build passed after all edits (40 modules transformed, exited with code 0).
+Node smoke test verified corrupted arrival outcome, text diff hint, and life deduction (PASS: Dispatch arrival outcome + diff + 3-life deduction verified). Live browser click-through of the Dispatch modal was not executed in this turn.
+here engie gnerstes  a messgaes we are transffering ..so this is the main core .genarated message and headmen recieved message sgould be same after dispatch ..if not its not success 
+
+Enforced strict generated-vs-received message matching and fallback mutation checks across the dispatch pipeline; waiting for npm run build and verification tests to finish.
+
+Enforced exact equality between the engine-generated message and the message received by the Village Headman across the full dispatch flow:
+
+Key Changes
+
+Strict Exact-Match Success Check (dispatch.js, VillageScene.js)
+
+Updated resolveDispatchOutcome() and showDispatchResultModal() so a dispatch succeeds only when tx.arrivedMessage === tx.originalMessage && !tx.corrupted.
+Any mismatch (arrivedMessage !== originalMessage) marks the dispatch failed, deducts 1 of 3 lives (lives -= 1), and transitions to defeat if lives <= 0.
+
+Guaranteed Traitor Alteration & Reactive Message Generation (levels.js, transmission.js)
+
+Updated pickCampaignMessage(rng, previousMsg, villainTrait) in levels.js (used at round init and after each dispatch) to prefer campaign sentences that visibly react to the active traitor's trait (applyTrait(m, villainTrait) !== m).
+Added a fallback (corruptSentence() / ' [altered]') inside transmitMessage() in transmission.js so hitting the hidden traitor always changes the forwarded text (arrivedMessage !== originalMessage), even for custom lowercase input.
+
+Clear Generated vs. Headman-Received Display (VillageScene.js)
+
+Updated the Mission HUD (📨 Generated: "...") and Dispatch Result Modal (ENGINE GENERATED MESSAGE vs HEADMAN RECEIVED MESSAGE (MATCH ✓) / (ALTERED ✗)) to display ✓ EXACT MATCH — DISPATCH SUCCEEDED! vs ✗ MESSAGE MISMATCH — DISPATCH FAILED! (−1 ❤️).
+Verification
+npm run build passed after all edits (40 modules transformed, exit code 0).
+Node verification passed (PASS: Strict generated==received match & villain mutation fallback verified), confirming villain fallback mutation on custom lowercase input and mismatch life deduction even if corrupted were spoofed false. Interactive browser UI playtesting was not executed in this turn.
+analyse the frontnd in github repo and implement the resut showing and level incresing logic here
+
+Running npm run build and verifying campaign 1–10 + Endless 11+ level escalation logic.
+
+Analyzed the reference repo's ResultScene.js, MenuScene.js, and levels.js, and implemented matching result presentation and campaign/endless level escalation:
+
+1. Reference-Aligned Result Showing (ResultScene.js, dispatch.js, accusation.js)
+Victory & Defeat Headers: Shows LEVEL X CLEARED / CAMPAIGN VICTORY! (above TOTAL_CAMPAIGN_LEVELS = 10) with chapter name, celebratory floating particles, and flanking animated Hero & Village Headman sprites on wide screens; defeat shows MISSION FAILED and The Town Fell Silent.
+Context-Aware Culprit Reveal Banner: Distinguishes Skipped Villain Revealed, Dodged Traitor, Banished Traitor (all highlighted emerald on win), and Active Traitor (crimson on defeat) with portrait, avatar_villain badge, cover trait, and quote.
+Animated Score Tally & 4-Box Stats Grid: Smooth 0 → totalScore count-up tween alongside Total Score, Clean Messages (cleanDeliveries/targetCleanDeliveries), Traitors Caught, and Accuracy (%), plus server leaderboard sync (backendApi.submitScore).
+Level Progression Actions:
+On Win: NEXT: LEVEL X+1 ▶ (carrying cumulative totalScore and routeMode) and MAIN MENU.
+On Loss: RETRY LEVEL X ↺ (retaining pre-level score), RESTART CAMPAIGN (resetting to Level 1 with score 0), and RETURN TO MENU.
+2. Level Increasing & Unlock Persistence (levels.js, MenuScene.js)
+Campaign + Endless Escalation: Levels 1–10 scale from 6 to 24 homes, 2 to 5+ hops, and 1 to 4 sequential traitors; Levels 11+ (Endless Citadel N) continue scaling up to 36 homes, 6 sequential traitors, 6 min hops, and 12 dispatches per round so the 2.5D village map keeps expanding.
+Unlock Tracking & Continue Flow: Added getHighestUnlockedLevel() and markLevelCleared() (localStorage key villager_unlocked_level). When unlockedLv > 1, MenuScene offers CONTINUE LV X ▶ alongside NEW LV 1 ↺, and the CHAPTERS modal marks cleared chapters (✓) and the current frontier (▶).
+Verification
+npm run build passed after all edits (40 modules transformed, exit code 0).
+Automated Node test passed (PASS: Campaign 1-10 + Endless 11-14 escalation verified), verifying TOTAL_CAMPAIGN_LEVELS === 10, endless scaling up to 32 villagers and 6 traitors at Level 14, and unlock helper behavior. Live browser click-through of ResultScene and MenuScene Continue was not executed in this turn.
+still nothing after clicking disptch 
+
+Running live dispatch test in headless Edge to inspect console errors and post-dispatch screen state.
+
+Tracing live executeDispatch and animateDispatchAlongMap execution steps in headless Edge.
+
+Added missing SoundFX.playSend() and SoundFX.playSuccess() methods in audioSystem.js—re-running the live dispatch test in headless Edge to confirm the animation and result modal execute cleanly.
+
+Confirmed executeDispatch() and the animated ✉️ carrier launch cleanly after adding SoundFX.playSend() and SoundFX.playSuccess(); waiting for the final npm run build check to finish.
+
+Found and fixed the runtime exception that stopped 🚀 Dispatch and ⚡ Auto Exit:
+
+Root Cause
+In VillageScene.js, autoCompleteRoute() called SoundFX.playSuccess() and executeDispatch() called SoundFX.playSend() right before starting animateDispatchAlongMap().
+Neither playSend() nor playSuccess() existed in audioSystem.js, causing Uncaught TypeError: SoundFX.playSuccess is not a function / SoundFX.playSend is not a function to abort execution before the dispatch animation could run.
+Fix
+Added both playSend() and playSuccess() Web Audio synthesizer methods to SoundSystem in audioSystem.js.
+Verification
+Audited all SoundFX.* calls across src/ (playClick, playError, playSend, playStep, playSuccess, playTalk, playVictory) and confirmed all 7 now exist in audioSystem.js.
+Verified live in headless Microsoft Edge (dispatch_debug3.png): Auto Exit built a 3-hop route and executeDispatch() launched animateDispatchAlongMap() cleanly (EXEC_DISPATCH_START false 3 5, RUN_LEG 0 4) with zero console errors.
+Ran npm run build after removing the temporary test hooks (40 modules transformed, exited with code 0). Full completion of the live tween through the modal was verified up to RUN_LEG 0 4 in Edge and via Node logic tests earlier.
+implement that first message user will type it
+
+Added the in-game first-message typing modal in VillageScene.js; waiting for npm run build to finish.
+
+Implemented an in-game first-message typing prompt in VillageScene.js:
+
+Key Changes
+Automatic First-Message Entry (VillageScene.create()): When starting a fresh round (!isResize && !roundState.firstMessageEntered && clueHistory.length === 0), promptCustomSentenceModal(..., true) opens immediately so the player types their own first secret dispatch message.
+In-Game Dusk Input Modal (promptCustomSentenceModal()):
+Replaced window.prompt() with a styled HTML overlay input (#vg-msg-input) featuring autofocus, Enter submission, quick preset chips, and Use Suggested / Cancel options.
+Temporarily pauses Phaser keyboard input (this.input.keyboard.enabled = false) and stops event propagation while typing so keys like W, A, S, D, and E don't move the character, and cleans up the overlay on scene shutdown.
+Clicking ✏️ Edit in the Mission HUD reopens the same modal to edit the active message (📨 Message: "...").
+Verification
+npm run build passed after all edits (40 modules transformed, exited with code 0). Interactive browser typing inside the modal was not executed in this turn.
+make the left side upper panel neat cisual
+
+Redesigned the upper-left Mission HUD card; capturing a verification screenshot in headless Edge.
+
+Waiting for the final npm run build check to complete.
+
+Redesigned the upper-left Mission HUD card (renderFloatingMissionHud() and updateDossier()) in VillageScene.js for a cleaner visual layout with zero text overlap:
+
+Key Changes
+Structured Dusk Glass Card (186px height): Added a subtle top header band, higher-contrast frosted background (0.88 alpha), and divider line above the action buttons.
+Separated Non-Overlapping Rows:
+Header Row: Player name & level badge on the left; dedicated hearts indicator (❤️/🖤) right-aligned.
+Metrics Bar: Compact inset pill displaying Clean, Traitors, Safe, and Min hops on a single line.
+Inset Message Box: Teal-bordered dark input box holding the single-line clipped dispatch message on the left and a neatly framed ✏️ Edit pill on the right.
+Status & Route Strips: Two distinct single-line rows (briefWrongText and routePreviewText) so clue summaries and routes no longer wrap onto each other.
+Balanced Action Row: Cleanly proportioned widths (⚡ Auto, ↩ Undo, ✕, 🚀 Dispatch, ⚖️ Accuse) so button labels fit inside each pill without clipping.
+Verification
+Captured hud_clean.png in headless Microsoft Edge with zero console errors, confirming the Write Your First Dispatch Message overlay and structured upper-left HUD card framing. (Note: the screenshot shows the HUD blurred behind the initial first-message modal rather than unblurred after dismissing it.)
+npm run build passed after all edits (40 modules transformed, exited with code 0).
+once go through our game and find out the drawbacks 
+once go through our game and find out the drawbacks with out generating or changing codebase just give us suggestions in md
+
+Completed a read-only audit of the codebase (src/, server/, and package.json) without modifying any project files, and wrote the full list of drawbacks and improvement suggestions to game_drawbacks_and_suggestions.md.
+
+Key Decisions to Prioritize Next
+Gameplay Rules: Should hitting sendsLeft === 0 with lives > 0 after a corrupted dispatch automatically force an accusation prompt (and should accusing SAFE ✓ villagers in InvestigationScene be blocked)?
+Large-Map UX & Mobile Support: Would you like click-to-auto-walk along the cobblestone road for distant unvisited cottages (Levels 7–14+) and responsive panel collapsing on < 760px screens?
+Performance & Backend Sync: Should we prioritize removing unused legacy pixel-art/portrait textures, cleaning up old terrain canvases between levels, and syncing highestUnlockedLevel with the server's player.highestLevel?
+Game Drawbacks And Suggestions
+push into git
+Your plan's baseline quota will refresh on 12/13/2026, 1:13:37 PM. To continue using this model now, enable AI Credit overages.

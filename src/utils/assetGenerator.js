@@ -443,4 +443,265 @@ export function generatePixelAssets(scene) {
     });
     tex.refresh();
   }
+
+  generateAnimalSpritesheets(scene);
+}
+
+const ANIMAL_W = 64;
+const ANIMAL_H = 56;
+
+function drawQuadrupedLegs(ctx, cx, hipY, stride, frontCol, backCol, pawCol, legLen = 11, thick = 4.2) {
+  const fSwing = stride * 5.5;
+  const bSwing = -stride * 5.5;
+  // Back pair (darker for depth)
+  drawRoundedLimb(ctx, cx - 8, hipY, cx - 9 + bSwing, hipY + legLen, thick, backCol, '#1a1412');
+  drawRoundedLimb(ctx, cx + 8, hipY, cx + 9 - bSwing, hipY + legLen, thick, backCol, '#1a1412');
+  // Front pair
+  drawRoundedLimb(ctx, cx - 7, hipY, cx - 7 - fSwing, hipY + legLen + 0.5, thick + 0.4, frontCol, '#1a1412');
+  drawRoundedLimb(ctx, cx + 9, hipY, cx + 9 + fSwing, hipY + legLen + 0.5, thick + 0.4, frontCol, '#1a1412');
+
+  if (pawCol) {
+    ctx.fillStyle = pawCol;
+    [cx - 9 + bSwing, cx + 9 - bSwing, cx - 7 - fSwing, cx + 9 + fSwing].forEach((px, idx) => {
+      ctx.beginPath();
+      ctx.ellipse(px + 1, hipY + legLen + (idx >= 2 ? 0.8 : 0.2), 3, 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+}
+
+function buildAnimalSheet(scene, key, frameRate, drawFn) {
+  if (scene.textures.exists(key)) return;
+  const tex = scene.textures.createCanvas(key, ANIMAL_W * 4, ANIMAL_H);
+  const ctx = tex.getContext();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const strides = [0, 1, 0, -1];
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.translate(i * ANIMAL_W, 0);
+    drawFn(ctx, strides[i], i);
+    ctx.restore();
+  }
+  tex.refresh();
+
+  for (let i = 0; i < 4; i++) {
+    tex.add(i, 0, i * ANIMAL_W, 0, ANIMAL_W, ANIMAL_H);
+  }
+
+  const animKey = `${key}_move`;
+  if (!scene.anims.exists(animKey)) {
+    scene.anims.create({
+      key: animKey,
+      frames: [
+        { key, frame: 1 },
+        { key, frame: 0 },
+        { key, frame: 3 },
+        { key, frame: 2 }
+      ],
+      frameRate,
+      repeat: -1
+    });
+  }
+}
+
+function generateAnimalSpritesheets(scene) {
+  const outline = '#1a1412';
+
+  // 1. Loyal Village Shepherd Dog (facing right by default)
+  buildAnimalSheet(scene, 'animal_dog', 8, (ctx, stride, idx) => {
+    const bob = idx % 2 === 1 ? -1.4 : 0;
+    const cx = 32;
+    const by = 34 + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.beginPath(); ctx.ellipse(cx, 49, 15, 4, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Wagging tail
+    drawRoundedLimb(ctx, cx - 13, by - 4, cx - 22, by - 11 + stride * 3.5, 4, '#92400e', outline);
+
+    // 4 animated legs
+    drawQuadrupedLegs(ctx, cx, by + 3, stride, '#d97706', '#92400e', '#451a03', 11, 4);
+
+    // Body
+    ctx.fillStyle = '#b45309';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, by, 14, 8.2, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+
+    // Cream chest & collar
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.ellipse(cx + 10, by + 1, 5.5, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(cx + 9, by - 5); ctx.lineTo(cx + 13, by + 4); ctx.stroke();
+
+    // Head & snout
+    ctx.fillStyle = '#d97706';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(cx + 14, by - 8, 7.5, 6.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx + 21, by - 6.5, 4.5, 3.3, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Nose & eye
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath(); ctx.arc(cx + 24.5, by - 7.5, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 16.5, by - 9.5, 1.5, 0, Math.PI * 2); ctx.fill();
+    // Perked ear
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath(); ctx.moveTo(cx + 10, by - 13); ctx.lineTo(cx + 13, by - 20); ctx.lineTo(cx + 16, by - 13); ctx.closePath(); ctx.fill(); ctx.stroke();
+  });
+
+  // 2. Fluffy Grazing Sheep
+  buildAnimalSheet(scene, 'animal_sheep', 6, (ctx, stride, idx) => {
+    const bob = idx % 2 === 1 ? -1.1 : 0;
+    const cx = 32;
+    const by = 34 + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.beginPath(); ctx.ellipse(cx, 49, 14, 4, 0, 0, Math.PI * 2); ctx.fill();
+
+    drawQuadrupedLegs(ctx, cx, by + 4, stride, '#27272a', '#18181b', '#09090b', 10, 3.6);
+
+    // Scalloped cream wool puffs
+    ctx.fillStyle = '#f5f5f4';
+    ctx.strokeStyle = '#57534e';
+    ctx.lineWidth = 1.4;
+    const puffs = [[cx - 9, by, 7.5], [cx, by - 2, 9], [cx + 8, by, 7.5], [cx - 4, by + 3, 7], [cx + 4, by + 3, 7]];
+    puffs.forEach(([px, py, pr]) => {
+      ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.beginPath(); ctx.ellipse(cx, by, 14.5, 10, 0, 0, Math.PI * 2); ctx.stroke();
+
+    // Dark head & floppy ear
+    ctx.fillStyle = '#292524';
+    ctx.strokeStyle = outline;
+    ctx.beginPath(); ctx.ellipse(cx + 15, by - 3, 6.2, 5.5, 0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx + 11.5, by - 5.5, 4, 2.2, -0.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath(); ctx.arc(cx + 17, by - 4, 1.3, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // 3. Pecking Farm Chicken / Hen
+  buildAnimalSheet(scene, 'animal_chicken', 8, (ctx, stride, idx) => {
+    const bob = idx === 2 ? 2.5 : idx % 2 === 1 ? -1.2 : 0;
+    const cx = 32;
+    const by = 36 + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(cx, 49, 9, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+
+    // 2 stepping orange legs
+    drawRoundedLimb(ctx, cx - 2, by + 5, cx - 3 - stride * 4, 48, 2.2, '#f59e0b', outline);
+    drawRoundedLimb(ctx, cx + 2, by + 5, cx + 3 + stride * 4, 48, 2.2, '#f59e0b', outline);
+
+    // Tail feathers
+    ctx.fillStyle = '#92400e';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(cx - 8, by); ctx.lineTo(cx - 16, by - 8); ctx.lineTo(cx - 12, by + 3); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    // Plump hen body
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath(); ctx.ellipse(cx, by, 9.5, 7, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Wing & Head
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath(); ctx.ellipse(cx - 1, by, 5.5, 4, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath(); ctx.arc(cx + 8.5, by - 6, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Red comb & orange beak
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.arc(cx + 8, by - 11.5, 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath(); ctx.moveTo(cx + 13, by - 6.5); ctx.lineTo(cx + 18, by - 5); ctx.lineTo(cx + 13, by - 3.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath(); ctx.arc(cx + 10, by - 7, 1.1, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // 4. Swimming River Duck
+  buildAnimalSheet(scene, 'animal_duck', 6, (ctx, stride, idx) => {
+    const bob = Math.sin((idx / 4) * Math.PI * 2) * 1.4;
+    const cx = 32;
+    const by = 34 + bob;
+
+    // Water ripple ellipse beneath swimming duck
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(cx - 1, 41, 14 + idx * 1.1, 4.5, 0, 0, Math.PI * 2); ctx.stroke();
+
+    // Duck body
+    ctx.fillStyle = '#a8a29e';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(cx - 1, by + 2, 11.5, 6.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Wing & white collar
+    ctx.fillStyle = '#78716c';
+    ctx.beginPath(); ctx.ellipse(cx - 2, by + 1, 6.5, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#065f46';
+    ctx.beginPath(); ctx.arc(cx + 9, by - 5, 5.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Orange bill & eye
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath(); ctx.ellipse(cx + 15.5, by - 4.2, 4.2, 2.0, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath(); ctx.arc(cx + 10.5, by - 6, 1.2, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // 5. Cozy Ginger Village Cat
+  buildAnimalSheet(scene, 'animal_cat', 8, (ctx, stride, idx) => {
+    const bob = idx % 2 === 1 ? -1.1 : 0;
+    const cx = 32;
+    const by = 36 + bob;
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath(); ctx.ellipse(cx, 49, 12, 3.6, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Curled tail
+    drawRoundedLimb(ctx, cx - 10, by - 2, cx - 18, by - 12 + stride * 2.5, 3.2, '#ea580c', outline);
+    drawQuadrupedLegs(ctx, cx, by + 3, stride, '#f97316', '#c2410c', '#fff7ed', 9.5, 3.2);
+
+    ctx.fillStyle = '#f97316';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(cx, by, 11, 6.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Head + pointed ears
+    ctx.beginPath(); ctx.arc(cx + 11, by - 6, 5.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 7, by - 10); ctx.lineTo(cx + 9, by - 16); ctx.lineTo(cx + 12, by - 11); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + 12, by - 11); ctx.lineTo(cx + 15, by - 16); ctx.lineTo(cx + 16, by - 9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#18181b';
+    ctx.beginPath(); ctx.arc(cx + 13, by - 6.5, 1.3, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // 6. Soaring Dusk Swallow / Songbird (4-frame wing flap)
+  buildAnimalSheet(scene, 'animal_bird', 10, (ctx, stride, idx) => {
+    const wingY = idx === 1 ? -11 : idx === 3 ? 9 : -2;
+    const cx = 32;
+    const cy = 28;
+
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.3;
+    // Tail fork
+    ctx.beginPath(); ctx.moveTo(cx - 6, cy); ctx.lineTo(cx - 16, cy - 4); ctx.lineTo(cx - 12, cy + 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Body
+    ctx.beginPath(); ctx.ellipse(cx, cy, 8, 4.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Warm amber breast
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.ellipse(cx + 3, cy + 1.5, 4, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+    // Flapping wing
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.moveTo(cx - 2, cy);
+    ctx.quadraticCurveTo(cx - 4, cy + wingY, cx + 6, cy + wingY * 0.8);
+    ctx.lineTo(cx + 4, cy);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Beak
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath(); ctx.moveTo(cx + 7.5, cy - 1); ctx.lineTo(cx + 12, cy); ctx.lineTo(cx + 7.5, cy + 1.5); ctx.closePath(); ctx.fill();
+  });
 }
